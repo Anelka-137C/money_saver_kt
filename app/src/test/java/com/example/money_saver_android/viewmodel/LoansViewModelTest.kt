@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -311,8 +312,12 @@ class LoansViewModelTest {
 
         val afterFull = viewModel.uiState.value
         assertNull(afterFull.payingLoan)
-        assertEquals(450.0, afterFull.totalPaid, 0.001)
+        assertTrue(afterFull.activeLoans.isEmpty())
+        assertEquals(1, afterFull.historyLoans.size)
+        assertEquals(0.0, afterFull.totalPaid, 0.001)
         assertEquals(0.0, afterFull.totalReceivable, 0.001)
+        assertEquals(400.0, afterFull.historyTotalLent, 0.001)
+        assertEquals(450.0, afterFull.historyTotalPaid, 0.001)
         assertEquals(1050.0, afterFull.savingsBalances.single().netBalance, 0.001)
         assertTrue(afterFull.loans.single().isSettled)
     }
@@ -583,5 +588,82 @@ class LoansViewModelTest {
         assertEquals(0.0, viewModel.uiState.value.totalPaid, 0.001)
         assertEquals(400.0, viewModel.uiState.value.totalReceivable, 0.001)
         assertEquals(100.0, viewModel.uiState.value.savingsBalances.single().netBalance, 0.001)
+    }
+
+    @Test
+    fun tabsAndReactivateLoan_partitionMetricsAndAutoTransitionBetweenTabs() = runTest(testDispatcher) {
+        savingsRepo.savingsFlow.value = listOf(Saving(id = 1L, amount = 1000.0, category = "Viajes", periodId = 1L))
+        val pendingId = loanRepo.insertLoan(
+            Loan(personName = "Carlos", amountLent = 500.0, amountToReceive = 500.0)
+        )
+        val settledId = loanRepo.insertLoan(
+            Loan(personName = "Elena", amountLent = 300.0, amountToReceive = 350.0, savingCategory = "Viajes")
+        )
+        advanceUntilIdle()
+
+        // Partial payment on pending ($100) + full payment on settled ($350)
+        viewModel.openPaymentDialog(viewModel.uiState.value.loans.single { it.id == pendingId })
+        viewModel.onPaymentAmountChange("100")
+        viewModel.onPaymentSavingCategorySelected("Viajes")
+        viewModel.saveLoanPayment()
+        advanceUntilIdle()
+
+        viewModel.openPaymentDialog(viewModel.uiState.value.loans.single { it.id == settledId })
+        viewModel.onPaymentFullAmountClick()
+        viewModel.saveLoanPayment()
+        advanceUntilIdle()
+
+        val stateBeforeSwitch = viewModel.uiState.value
+        assertEquals(LoansTab.PENDING, stateBeforeSwitch.selectedTab)
+        assertEquals(listOf(pendingId), stateBeforeSwitch.activeLoans.map { it.id })
+        assertEquals(listOf(settledId), stateBeforeSwitch.historyLoans.map { it.id })
+        assertEquals(400.0, stateBeforeSwitch.totalReceivable, 0.001)
+        assertEquals(100.0, stateBeforeSwitch.totalPaid, 0.001)
+        assertEquals(300.0, stateBeforeSwitch.historyTotalLent, 0.001)
+        assertEquals(350.0, stateBeforeSwitch.historyTotalPaid, 0.001)
+
+        // Switch to HISTORY tab and reactivate Elena -> stays on HISTORY, emits toast, preserves savings
+        viewModel.selectTab(LoansTab.HISTORY)
+        assertEquals(LoansTab.HISTORY, viewModel.uiState.value.selectedTab)
+        val savingsBeforeReactivate = viewModel.uiState.value.savingsBalances.single().netBalance
+
+        val settledLoan = viewModel.uiState.value.historyLoans.single()
+        viewModel.reactivateLoan(settledLoan)
+        advanceUntilIdle()
+
+        val afterReactivate = viewModel.uiState.value
+        assertEquals(LoansTab.HISTORY, afterReactivate.selectedTab)
+        assertEquals(LoansViewModel.MSG_LOAN_REACTIVATED, afterReactivate.toastMessage)
+        assertTrue(afterReactivate.historyLoans.isEmpty())
+        assertEquals(2, afterReactivate.activeLoans.size)
+        assertEquals(400.0, afterReactivate.totalReceivable, 0.001)
+        assertEquals(450.0, afterReactivate.totalPaid, 0.001)
+        assertEquals(0.0, afterReactivate.historyTotalLent, 0.001)
+        assertEquals(0.0, afterReactivate.historyTotalPaid, 0.001)
+        assertEquals(savingsBeforeReactivate, afterReactivate.savingsBalances.single().netBalance, 0.001)
+
+        // Edit reactivated loan without changing pending -> returns automatically to HISTORY
+        viewModel.selectTab(LoansTab.PENDING)
+        viewModel.startEditingLoan(afterReactivate.activeLoans.single { it.id == settledId })
+        viewModel.onNoteChange("Revisado")
+        viewModel.saveLoan()
+        advanceUntilIdle()
+
+        val afterSaveEdit = viewModel.uiState.value
+        assertEquals(listOf(pendingId), afterSaveEdit.activeLoans.map { it.id })
+        assertEquals(listOf(settledId), afterSaveEdit.historyLoans.map { it.id })
+        assertEquals(100.0, afterSaveEdit.totalPaid, 0.001)
+        assertEquals(350.0, afterSaveEdit.historyTotalPaid, 0.001)
+
+        // Delete payment on settled loan -> automatically leaves HISTORY and moves back to PENDING
+        val historyLoan = afterSaveEdit.historyLoans.single()
+        viewModel.requestDeleteLoanPayment(historyLoan, historyLoan.payments.single())
+        viewModel.confirmDeleteLoanPayment()
+        advanceUntilIdle()
+
+        val afterDeletePayment = viewModel.uiState.value
+        assertTrue(afterDeletePayment.historyLoans.isEmpty())
+        assertEquals(2, afterDeletePayment.activeLoans.size)
+        assertFalse(afterDeletePayment.loans.single { it.id == settledId }.isSettled)
     }
 }

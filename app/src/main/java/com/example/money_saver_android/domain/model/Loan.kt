@@ -62,7 +62,8 @@ data class Loan(
     val note: String = "",
     val savingCategory: String = "",
     val installments: List<LoanInstallment> = emptyList(),
-    val payments: List<LoanPayment> = emptyList()
+    val payments: List<LoanPayment> = emptyList(),
+    val isReactivated: Boolean = false
 ) {
     private val paidDecimal: BigDecimal
         get() = payments
@@ -92,6 +93,23 @@ data class Loan(
             if (!amountToReceive.isFinite() || amountToReceive <= 0.0) return false
             return BigDecimal.valueOf(amountToReceive).subtract(paidDecimal) <= BigDecimal.ZERO
         }
+
+    val isInHistory: Boolean
+        get() = isSettled && !isReactivated
+
+    val lastPaymentPaidAt: String?
+        get() = payments
+            .asSequence()
+            .filter { it.amount.isFinite() && it.amount > 0.0 && it.paidAt.trim { ch -> ch.isWhitespace() }.isNotEmpty() }
+            .maxWithOrNull(compareBy<LoanPayment> { it.paidAt.trim { ch -> ch.isWhitespace() } }.thenBy { it.id })
+            ?.paidAt
+            ?.trim { it.isWhitespace() }
+
+    val settledDateIso: String?
+        get() = lastPaymentPaidAt
+            ?.split(Regex("\\s+"))
+            ?.firstOrNull()
+            ?.takeIf { it.isNotEmpty() }
 
     val progressFraction: Float
         get() {

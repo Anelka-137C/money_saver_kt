@@ -396,17 +396,28 @@
     "header": {
       "title": "Préstamos"
     },
+    "tabs": {
+      "pending": "Deudas pendientes",
+      "history": "Historial"
+    },
     "summary": {
       "total_receivable": "Total por cobrar",
-      "paid": "Pagado"
+      "paid": "Pagado",
+      "total_lent": "Total prestado",
+      "total_paid": "Total pagado"
     },
     "section": {
       "pending_title": "Deudas pendientes",
+      "history_title": "Historial de préstamos",
       "count_singular": "préstamo",
-      "count_plural": "préstamos"
+      "count_plural": "préstamos",
+      "record_singular": "registro",
+      "record_plural": "registros"
     },
     "empty": {
-      "message": "Aún no tienes préstamos registrados"
+      "message": "Aún no tienes préstamos registrados",
+      "pending_message": "No tienes deudas pendientes",
+      "history_message": "Aún no tienes préstamos completados"
     },
     "actions": {
       "register_loan": "Registrar préstamo",
@@ -460,6 +471,8 @@
     },
     "options": {
       "payment_history": "Histórico de pagos",
+      "view_payment_history": "Ver historial de pagos",
+      "reactivate": "Reactivar deuda",
       "manage_installments": "Agregar cuotas",
       "edit": "Editar deuda",
       "delete": "Eliminar deuda"
@@ -520,6 +533,7 @@
       "saved": "Préstamo registrado exitosamente",
       "updated": "Préstamo actualizado exitosamente",
       "deleted": "Préstamo eliminado exitosamente",
+      "reactivated": "Deuda reactivada en Deudas pendientes",
       "schedule_updated": "Calendario de pagos actualizado",
       "payment_saved": "Pago registrado exitosamente",
       "payment_updated": "Pago actualizado exitosamente",

@@ -396,17 +396,28 @@
     "header": {
       "title": "Empréstimos"
     },
+    "tabs": {
+      "pending": "Dívidas pendentes",
+      "history": "Histórico"
+    },
     "summary": {
       "total_receivable": "Total a receber",
-      "paid": "Pago"
+      "paid": "Pago",
+      "total_lent": "Total emprestado",
+      "total_paid": "Total pago"
     },
     "section": {
       "pending_title": "Dívidas pendentes",
+      "history_title": "Histórico de empréstimos",
       "count_singular": "empréstimo",
-      "count_plural": "empréstimos"
+      "count_plural": "empréstimos",
+      "record_singular": "registro",
+      "record_plural": "registros"
     },
     "empty": {
-      "message": "Você ainda não tem empréstimos registrados"
+      "message": "Você ainda não tem empréstimos registrados",
+      "pending_message": "Você não tem dívidas pendentes",
+      "history_message": "Você ainda não tem empréstimos concluídos"
     },
     "actions": {
       "register_loan": "Registrar empréstimo",
@@ -460,6 +471,8 @@
     },
     "options": {
       "payment_history": "Histórico de pagamentos",
+      "view_payment_history": "Ver histórico de pagamentos",
+      "reactivate": "Reativar dívida",
       "manage_installments": "Adicionar parcelas",
       "edit": "Editar dívida",
       "delete": "Excluir dívida"
@@ -520,6 +533,7 @@
       "saved": "Empréstimo registrado com sucesso",
       "updated": "Empréstimo atualizado com sucesso",
       "deleted": "Empréstimo excluído com sucesso",
+      "reactivated": "Dívida reativada em Dívidas pendentes",
       "schedule_updated": "Cronograma de pagamentos atualizado",
       "payment_saved": "Pagamento registrado com sucesso",
       "payment_updated": "Pagamento atualizado com sucesso",

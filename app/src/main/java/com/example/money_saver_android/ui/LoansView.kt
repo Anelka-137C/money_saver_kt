@@ -52,9 +52,12 @@ import com.example.money_saver_android.ui.components.atom.DeleteRecordConfirmati
 import com.example.money_saver_android.ui.components.loans.AddLoanDialog
 import com.example.money_saver_android.ui.components.loans.DeleteLoanConfirmationDialog
 import com.example.money_saver_android.ui.components.loans.LoanCardItem
+import com.example.money_saver_android.ui.components.loans.LoanHistoryCardItem
 import com.example.money_saver_android.ui.components.loans.LoanPaymentHistorySheet
 import com.example.money_saver_android.ui.components.loans.LoanScheduleDialog
 import com.example.money_saver_android.ui.components.loans.LoansSummaryCard
+import com.example.money_saver_android.ui.components.loans.LoansSummaryVariant
+import com.example.money_saver_android.ui.components.loans.LoansTabSelector
 import com.example.money_saver_android.ui.components.loans.RecordLoanPaymentDialog
 import com.example.money_saver_android.ui.theme.BorderColor
 import com.example.money_saver_android.ui.theme.CardBackground
@@ -63,6 +66,7 @@ import com.example.money_saver_android.ui.theme.ErrorRed
 import com.example.money_saver_android.ui.theme.GreenAccent
 import com.example.money_saver_android.ui.theme.TextPrimary
 import com.example.money_saver_android.ui.theme.TextSecondary
+import com.example.money_saver_android.viewmodel.LoansTab
 import com.example.money_saver_android.viewmodel.LoansViewModel
 
 @Composable
@@ -125,11 +129,26 @@ fun LoansView(
             }
         }
 
-        LoansSummaryCard(
-            totalReceivable = state.totalReceivable,
-            totalPaid = state.totalPaid,
-            currency = currency
+        LoansTabSelector(
+            selectedTab = state.selectedTab,
+            onTabSelected = loansViewModel::selectTab
         )
+
+        if (state.selectedTab == LoansTab.PENDING) {
+            LoansSummaryCard(
+                primaryAmount = state.totalReceivable,
+                secondaryAmount = state.totalPaid,
+                currency = currency,
+                variant = LoansSummaryVariant.PENDING
+            )
+        } else {
+            LoansSummaryCard(
+                primaryAmount = state.historyTotalLent,
+                secondaryAmount = state.historyTotalPaid,
+                currency = currency,
+                variant = LoansSummaryVariant.HISTORY
+            )
+        }
 
         val mainScreenError = state.errorMessage?.takeIf {
             !state.showLoanFormDialog && state.historyLoanId == null
@@ -169,28 +188,46 @@ fun LoansView(
             }
         }
 
+        val isPendingTab = state.selectedTab == LoansTab.PENDING
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = t("loans.section.pending_title"),
+                text = t(if (isPendingTab) "loans.section.pending_title" else "loans.section.history_title"),
                 color = TextPrimary,
                 fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.testTag(
+                    if (isPendingTab) "text_loans_pending_section_title" else "text_loans_history_section_title"
+                )
             )
-            val countLabel = if (state.loans.size == 1) {
-                t("loans.section.count_singular")
+            if (isPendingTab) {
+                val countLabel = if (state.activeLoans.size == 1) {
+                    t("loans.section.count_singular")
+                } else {
+                    t("loans.section.count_plural")
+                }
+                Text(
+                    text = "${state.activeLoans.size} $countLabel",
+                    color = TextSecondary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.testTag("text_loans_count")
+                )
             } else {
-                t("loans.section.count_plural")
+                val recordLabel = if (state.historyLoans.size == 1) {
+                    t("loans.section.record_singular")
+                } else {
+                    t("loans.section.record_plural")
+                }
+                Text(
+                    text = "${state.historyLoans.size} $recordLabel",
+                    color = TextSecondary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.testTag("text_loans_history_count")
+                )
             }
-            Text(
-                text = "${state.loans.size} $countLabel",
-                color = TextSecondary,
-                fontSize = 13.sp,
-                modifier = Modifier.testTag("text_loans_count")
-            )
         }
 
         Column(
@@ -198,68 +235,81 @@ fun LoansView(
                 .fillMaxWidth()
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .testTag("list_loans_pending"),
+                .testTag(if (isPendingTab) "list_loans_pending" else "list_loans_history"),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (state.loans.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(CardBackground)
-                        .border(1.dp, BorderColor, RoundedCornerShape(16.dp))
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = t("loans.empty.message"),
-                        color = TextSecondary,
-                        fontSize = 14.sp,
-                        modifier = Modifier.testTag("text_loans_empty")
+            if (isPendingTab) {
+                if (state.activeLoans.isEmpty()) {
+                    val emptyKey = if (state.historyLoans.isNotEmpty()) {
+                        "loans.empty.pending_message"
+                    } else {
+                        "loans.empty.message"
+                    }
+                    LoansEmptyCard(
+                        message = t(emptyKey),
+                        testTag = "text_loans_empty"
                     )
+                } else {
+                    state.activeLoans.forEach { loan ->
+                        LoanCardItem(
+                            loan = loan,
+                            currency = currency,
+                            todayIso = state.todayIso,
+                            onManageInstallmentsClick = { loansViewModel.openScheduleDialog(loan) },
+                            onPaymentHistoryClick = { loansViewModel.openPaymentHistory(loan) },
+                            onRegisterPaymentClick = { loansViewModel.openPaymentDialog(loan) },
+                            onEditClick = {
+                                loansViewModel.startEditingLoan(loan)
+                            },
+                            onDeleteClick = { loansViewModel.requestDeleteLoan(loan) }
+                        )
+                    }
                 }
             } else {
-                state.loans.forEach { loan ->
-                    LoanCardItem(
-                        loan = loan,
-                        currency = currency,
-                        todayIso = state.todayIso,
-                        onManageInstallmentsClick = { loansViewModel.openScheduleDialog(loan) },
-                        onPaymentHistoryClick = { loansViewModel.openPaymentHistory(loan) },
-                        onRegisterPaymentClick = { loansViewModel.openPaymentDialog(loan) },
-                        onEditClick = {
-                            loansViewModel.startEditingLoan(loan)
-                        },
-                        onDeleteClick = { loansViewModel.requestDeleteLoan(loan) }
+                if (state.historyLoans.isEmpty()) {
+                    LoansEmptyCard(
+                        message = t("loans.empty.history_message"),
+                        testTag = "text_loans_history_empty"
                     )
+                } else {
+                    state.historyLoans.forEach { loan ->
+                        LoanHistoryCardItem(
+                            loan = loan,
+                            currency = currency,
+                            onReactivateClick = { loansViewModel.reactivateLoan(loan) },
+                            onPaymentHistoryClick = { loansViewModel.openPaymentHistory(loan) }
+                        )
+                    }
                 }
             }
         }
 
-        OutlinedButton(
-            onClick = {
-                loansViewModel.openCreateLoanDialog()
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp)
-                .testTag("btn_add_loan_bottom"),
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.dp, GreenAccent)
-        ) {
-            Icon(
-                imageVector = Icons.Default.Add,
-                contentDescription = null,
-                tint = GreenAccent,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = t("loans.actions.register_loan"),
-                color = GreenAccent,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold
-            )
+        if (isPendingTab) {
+            OutlinedButton(
+                onClick = {
+                    loansViewModel.openCreateLoanDialog()
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("btn_add_loan_bottom"),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, GreenAccent)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = null,
+                    tint = GreenAccent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = t("loans.actions.register_loan"),
+                    color = GreenAccent,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
     }
 
@@ -412,6 +462,29 @@ fun LoansView(
             dialogTestTag = "dialog_delete_loan_payment",
             confirmButtonTestTag = "btn_confirm_delete_loan_payment",
             cancelButtonTestTag = "btn_cancel_delete_loan_payment"
+        )
+    }
+}
+
+@Composable
+private fun LoansEmptyCard(
+    message: String,
+    testTag: String
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(CardBackground)
+            .border(1.dp, BorderColor, RoundedCornerShape(16.dp))
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = message,
+            color = TextSecondary,
+            fontSize = 14.sp,
+            modifier = Modifier.testTag(testTag)
         )
     }
 }

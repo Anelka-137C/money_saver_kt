@@ -95,7 +95,8 @@ class FakeLoanRepository : LoanRepository {
             if (existing.id == payment.loanId) {
                 existing.copy(
                     installments = savedInstallments,
-                    payments = (existing.payments + savedPayment).sortedWith(compareBy({ it.paidAt }, { it.id }))
+                    payments = (existing.payments + savedPayment).sortedWith(compareBy({ it.paidAt }, { it.id })),
+                    isReactivated = false
                 )
             } else {
                 existing
@@ -116,7 +117,8 @@ class FakeLoanRepository : LoanRepository {
                     installments = savedInstallments,
                     payments = existing.payments
                         .map { if (it.id == payment.id) payment else it }
-                        .sortedWith(compareBy({ it.paidAt }, { it.id }))
+                        .sortedWith(compareBy({ it.paidAt }, { it.id })),
+                    isReactivated = false
                 )
             } else {
                 existing
@@ -135,11 +137,18 @@ class FakeLoanRepository : LoanRepository {
             if (existing.id == loanId) {
                 existing.copy(
                     installments = savedInstallments,
-                    payments = existing.payments.filterNot { it.id == paymentId }
+                    payments = existing.payments.filterNot { it.id == paymentId },
+                    isReactivated = false
                 )
             } else {
                 existing
             }
+        }
+    }
+
+    override suspend fun setLoanReactivated(loanId: Long, isReactivated: Boolean) {
+        loansFlow.value = loansFlow.value.map { existing ->
+            if (existing.id == loanId) existing.copy(isReactivated = isReactivated) else existing
         }
     }
 
@@ -873,5 +882,156 @@ class LoanUseCaseTest {
         val loan2AfterDelete = loanRepo.loansFlow.value.single { it.id == loan2Id }
         assertTrue(loan2AfterDelete.payments.isEmpty())
         assertEquals(100.0, loan2AfterDelete.pendingAmount, 0.001)
+    }
+
+    @Test
+    fun filterActiveAndHistoryLoans_sortsHistoryChronologicallyAndSeparatesTabMetrics() = runBlocking {
+        val pendingLoan = Loan(
+            id = 1L,
+            personName = "María",
+            amountLent = 1000.0,
+            amountToReceive = 1200.0,
+            payments = listOf(
+                LoanPayment(id = 1L, loanId = 1L, amount = 300.0, paidAt = "2026-11-20 10:00", savingCategory = "Emergencias")
+            )
+        )
+        val olderSettled = Loan(
+            id = 2L,
+            personName = "Ana",
+            amountLent = 400.0,
+            amountToReceive = 450.0,
+            payments = listOf(
+                LoanPayment(id = 2L, loanId = 2L, amount = 450.0, paidAt = "2026-02-18 09:00", savingCategory = "Emergencias")
+            )
+        )
+        val newerSettled = Loan(
+            id = 3L,
+            personName = "Luis",
+            amountLent = 800.0,
+            amountToReceive = 900.0,
+            payments = listOf(
+                LoanPayment(id = 4L, loanId = 3L, amount = 500.0, paidAt = "2026-06-12 18:00", savingCategory = "Emergencias"),
+                LoanPayment(id = 3L, loanId = 3L, amount = 400.0, paidAt = "2026-05-01 08:00", savingCategory = "Emergencias")
+            )
+        )
+        val all = listOf(pendingLoan, olderSettled, newerSettled)
+
+        val active = loanUseCase.filterActiveLoans(all)
+        val history = loanUseCase.filterHistoryLoans(all)
+        assertEquals(listOf(1L), active.map { it.id })
+        assertEquals(listOf(3L, 2L), history.map { it.id })
+        assertEquals("2026-06-12", newerSettled.settledDateIso)
+        assertEquals("2026-02-18", olderSettled.settledDateIso)
+
+        val metrics = loanUseCase.calculateTabMetrics(all)
+        assertEquals(900.0, metrics.activeReceivable, 0.001)
+        assertEquals(300.0, metrics.activePaid, 0.001)
+        assertEquals(1200.0, metrics.historyLent, 0.001)
+        assertEquals(1350.0, metrics.historyPaid, 0.001)
+    }
+
+    @Test
+    fun reactivateLoan_preservesPaymentsAndSavings_andReturnsToHistoryOrStaysActiveOnSave() = runBlocking {
+        savingsRepo.insertSaving(
+            Saving(amount = 500.0, category = "Emergencias", periodId = 1L, incomeId = 1L, dateTime = "2026-11-01 09:00")
+        )
+        val loanId = loanRepo.insertLoan(
+            Loan(personName = "Sofía", amountLent = 300.0, amountToReceive = 300.0, savingCategory = "Emergencias")
+        )
+        val activeLoanId = loanRepo.insertLoan(
+            Loan(personName = "Pedro", amountLent = 200.0, amountToReceive = 200.0)
+        )
+
+        assertTrue(
+            loanUseCase.recordLoanPayment(
+                loanId = loanId,
+                amountInput = "300",
+                paidAtInput = "2026-11-26 11:00"
+            ) is LoanResult.Success
+        )
+
+        // Cannot reactivate an active (unsettled) loan
+        assertTrue(loanUseCase.reactivateLoan(activeLoanId) is LoanResult.Error)
+
+        val savingsBefore = calculateSavingsNetBalances(
+            savings = savingsRepo.getAllSavings().first(),
+            expenses = emptyList(),
+            categories = savingsRepo.getAllCategories().first(),
+            loans = loanRepo.getAllLoans().first()
+        ).single().netBalance
+        assertEquals(500.0, savingsBefore, 0.001)
+
+        // Reactivate settled loan -> moves to active without modifying payments or savings
+        assertTrue(loanUseCase.reactivateLoan(loanId) is LoanResult.Success)
+        val afterReactivate = loanRepo.loansFlow.value.single { it.id == loanId }
+        assertTrue(afterReactivate.isReactivated)
+        assertFalse(afterReactivate.isInHistory)
+        assertEquals(1, afterReactivate.payments.size)
+        assertEquals(300.0, afterReactivate.paidAmount, 0.001)
+
+        val savingsAfter = calculateSavingsNetBalances(
+            savings = savingsRepo.getAllSavings().first(),
+            expenses = emptyList(),
+            categories = savingsRepo.getAllCategories().first(),
+            loans = loanRepo.getAllLoans().first()
+        ).single().netBalance
+        assertEquals(savingsBefore, savingsAfter, 0.001)
+
+        // Edit note only (pending remains 0) -> automatically returns to History
+        assertTrue(
+            loanUseCase.updateLoan(
+                loanId = loanId,
+                personNameInput = "Sofía Editada",
+                amountLentInput = "300",
+                amountToReceiveInput = "300",
+                noteInput = "Nota actualizada",
+                savingCategoryInput = "Emergencias"
+            ) is LoanResult.Success
+        )
+        val afterNeutralEdit = loanRepo.loansFlow.value.single { it.id == loanId }
+        assertFalse(afterNeutralEdit.isReactivated)
+        assertTrue(afterNeutralEdit.isInHistory)
+
+        // Reactivate again, raise amountToReceive to 350 -> stays active with $50 pending until settled
+        assertTrue(loanUseCase.reactivateLoan(loanId) is LoanResult.Success)
+        assertTrue(
+            loanUseCase.updateLoan(
+                loanId = loanId,
+                personNameInput = "Sofía Editada",
+                amountLentInput = "300",
+                amountToReceiveInput = "350",
+                savingCategoryInput = "Emergencias"
+            ) is LoanResult.Success
+        )
+        val afterAmountIncrease = loanRepo.loansFlow.value.single { it.id == loanId }
+        assertFalse(afterAmountIncrease.isReactivated)
+        assertFalse(afterAmountIncrease.isInHistory)
+        assertEquals(50.0, afterAmountIncrease.pendingAmount, 0.001)
+
+        // Pay remaining $50 -> automatically transitions to History again
+        assertTrue(
+            loanUseCase.recordLoanPayment(
+                loanId = loanId,
+                amountInput = "50",
+                paidAtInput = "2026-11-27 10:00"
+            ) is LoanResult.Success
+        )
+        assertTrue(loanRepo.loansFlow.value.single { it.id == loanId }.isInHistory)
+
+        // Reactivate again and edit a payment down to $20 -> stays active with $30 pending
+        assertTrue(loanUseCase.reactivateLoan(loanId) is LoanResult.Success)
+        val secondPaymentId = loanRepo.loansFlow.value.single { it.id == loanId }.payments.last().id
+        assertTrue(
+            loanUseCase.updateLoanPayment(
+                loanId = loanId,
+                paymentId = secondPaymentId,
+                amountInput = "20",
+                paidAtInput = "2026-11-27 10:00"
+            ) is LoanResult.Success
+        )
+        val afterPaymentReduced = loanRepo.loansFlow.value.single { it.id == loanId }
+        assertFalse(afterPaymentReduced.isReactivated)
+        assertFalse(afterPaymentReduced.isInHistory)
+        assertEquals(30.0, afterPaymentReduced.pendingAmount, 0.001)
     }
 }

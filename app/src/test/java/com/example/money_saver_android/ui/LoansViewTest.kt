@@ -22,6 +22,7 @@ import com.example.money_saver_android.domain.FakeLoanRepository
 import com.example.money_saver_android.domain.model.Expense
 import com.example.money_saver_android.domain.model.Loan
 import com.example.money_saver_android.domain.model.LoanInstallment
+import com.example.money_saver_android.domain.model.LoanPayment
 import com.example.money_saver_android.domain.model.Saving
 import com.example.money_saver_android.domain.usecase.LoanUseCase
 import com.example.money_saver_android.i18n.I18nManager
@@ -424,11 +425,20 @@ class LoansViewTest {
         composeTestRule.onNodeWithTag("btn_save_payment_dialog").performScrollTo().performClick()
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("loan_settled_badge_$loanId", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("loan_due_badge_$loanId").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("btn_register_payment_$loanId").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("text_loans_total_paid").assertTextContains("$ 500.00")
+        composeTestRule.onNodeWithTag("loan_card_$loanId").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("text_loans_empty").assertTextContains("No tienes deudas pendientes")
+        composeTestRule.onNodeWithTag("text_loans_total_paid").assertTextContains("$ 0.00")
         composeTestRule.onNodeWithTag("text_loans_total_receivable").assertTextContains("$ 0.00")
+
+        // Switch to Historial tab -> settled loan moved automatically with history totals
+        composeTestRule.onNodeWithTag("tab_loans_history").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("text_loans_history_section_title").assertTextContains("Historial de préstamos")
+        composeTestRule.onNodeWithTag("text_loans_history_count").assertTextContains("1 registro")
+        composeTestRule.onNodeWithTag("text_loans_history_total_lent").assertTextContains("$ 500.00")
+        composeTestRule.onNodeWithTag("text_loans_history_total_paid").assertTextContains("$ 500.00")
+        composeTestRule.onNodeWithTag("loan_settled_badge_$loanId", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("btn_register_payment_$loanId").assertDoesNotExist()
     }
 
     @Test
@@ -732,5 +742,161 @@ class LoansViewTest {
         composeTestRule.onNodeWithTag("btn_close_payment_history").performSemanticsAction(SemanticsActions.OnClick)
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("sheet_loan_payment_history").assertDoesNotExist()
+    }
+
+    @Test
+    fun loansView_tabsSwitchSummariesEmptyStatesAndBottomRegisterButtonVisibility() {
+        runBlocking {
+            loanRepo.insertLoan(
+                Loan(
+                    personName = "María Castillo",
+                    amountLent = 1500.0,
+                    amountToReceive = 1500.0,
+                    payments = listOf(
+                        LoanPayment(amount = 500.0, paidAt = "2026-11-20 10:00", savingCategory = "Emergencias")
+                    )
+                )
+            )
+            loanRepo.insertLoan(
+                Loan(
+                    personName = "Luis Gómez",
+                    amountLent = 800.0,
+                    amountToReceive = 900.0,
+                    payments = listOf(
+                        LoanPayment(amount = 900.0, paidAt = "2026-06-12 15:00", savingCategory = "Emergencias")
+                    )
+                )
+            )
+            loanRepo.insertLoan(
+                Loan(
+                    personName = "Ana Martínez",
+                    amountLent = 400.0,
+                    amountToReceive = 400.0,
+                    payments = listOf(
+                        LoanPayment(amount = 400.0, paidAt = "2026-02-18 09:00", savingCategory = "Emergencias")
+                    )
+                )
+            )
+        }
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalI18nManager provides i18nManager) {
+                LoansView(loansViewModel = loansViewModel, i18nManager = i18nManager, currency = usd)
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // Pending tab: purple wallet icon, active totals only ($1,000 receivable / $500 paid), bottom button visible
+        composeTestRule.onNodeWithTag("loans_tab_selector").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("icon_loans_summary_pending", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("text_loans_total_receivable").assertTextContains("$ 1,000.00")
+        composeTestRule.onNodeWithTag("text_loans_total_paid").assertTextContains("$ 500.00")
+        composeTestRule.onNodeWithTag("text_loans_pending_section_title").assertTextContains("Deudas pendientes")
+        composeTestRule.onNodeWithTag("text_loans_count").assertTextContains("1 préstamo")
+        composeTestRule.onNodeWithTag("btn_add_loan_top").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("btn_add_loan_bottom").assertIsDisplayed()
+        composeTestRule.onNodeWithText("María Castillo").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Luis Gómez").assertDoesNotExist()
+
+        // Switch to History tab: green bars icon, history totals ($1,200 lent / $1,300 paid), bottom button hidden, top + kept
+        composeTestRule.onNodeWithTag("tab_loans_history").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("icon_loans_summary_history", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("text_loans_history_total_lent").assertTextContains("$ 1,200.00")
+        composeTestRule.onNodeWithTag("text_loans_history_total_paid").assertTextContains("$ 1,300.00")
+        composeTestRule.onNodeWithTag("text_loans_history_section_title").assertTextContains("Historial de préstamos")
+        composeTestRule.onNodeWithTag("text_loans_history_count").assertTextContains("2 registros")
+        composeTestRule.onNodeWithTag("btn_add_loan_top").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("btn_add_loan_bottom").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Luis Gómez").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Ana Martínez").assertIsDisplayed()
+        composeTestRule.onNodeWithText("María Castillo").assertDoesNotExist()
+    }
+
+    @Test
+    fun loansView_historyCompactCardMenu_reactivatesAndOpensHistoryAndEmptyHistoryState() {
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalI18nManager provides i18nManager) {
+                LoansView(loansViewModel = loansViewModel, i18nManager = i18nManager, currency = usd)
+            }
+        }
+
+        // Empty History tab shows dedicated empty state
+        composeTestRule.onNodeWithTag("tab_loans_history").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("text_loans_history_empty").assertTextContains("Aún no tienes préstamos completados")
+
+        // Insert a settled loan and verify compact card contents & exactly 2 menu options
+        val settledId = runBlocking {
+            loanRepo.insertLoan(
+                Loan(
+                    personName = "María Castillo",
+                    amountLent = 1000.0,
+                    amountToReceive = 1000.0,
+                    payments = listOf(
+                        LoanPayment(amount = 1000.0, paidAt = "2026-06-12 14:00", savingCategory = "Emergencias")
+                    )
+                )
+            )
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("loan_history_card_$settledId").assertIsDisplayed()
+        composeTestRule.onNodeWithText("MC", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("María Castillo", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("loan_history_amounts_$settledId", useUnmergedTree = true)
+            .assertTextContains("$ 1,000.00 • Pagado: $ 1,000.00")
+        composeTestRule.onNodeWithTag("loan_settled_badge_$settledId", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("loan_history_date_$settledId", useUnmergedTree = true)
+            .assertTextContains("12 Jun 2026")
+
+        // Open 3-dot menu -> ONLY "Reactivar deuda" and "Ver historial de pagos" exist
+        composeTestRule.onNodeWithTag("btn_options_history_loan_$settledId").performClick()
+        composeTestRule.onNodeWithTag("btn_reactivate_loan_$settledId").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("btn_history_payment_history_loan_$settledId").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("btn_edit_loan_$settledId").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("btn_delete_loan_$settledId").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("btn_installments_loan_$settledId").assertDoesNotExist()
+
+        // 1. Tap "Reactivar deuda" -> stays on Historial, shows empty history, moves loan to Pending without changing payments/savings
+        composeTestRule.onNodeWithTag("btn_reactivate_loan_$settledId").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("text_loans_history_empty").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("tab_loans_pending").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("loan_card_$settledId").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("text_loans_total_paid").assertTextContains("$ 1,000.00")
+
+        // Save edit without creating pending balance -> returns automatically to Historial
+        composeTestRule.onNodeWithTag("btn_options_loan_$settledId").performClick()
+        composeTestRule.onNodeWithTag("btn_edit_loan_$settledId").performClick()
+        composeTestRule.onNodeWithTag("btn_save_loan_dialog").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("loan_card_$settledId").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("tab_loans_history").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("loan_history_card_$settledId").assertIsDisplayed()
+
+        // 2. Open "Ver historial de pagos" from Historial and delete the payment -> loan automatically moves back to Pending
+        composeTestRule.onNodeWithTag("btn_options_history_loan_$settledId").performClick()
+        composeTestRule.onNodeWithTag("btn_history_payment_history_loan_$settledId").performClick()
+        composeTestRule.onNodeWithTag("sheet_loan_payment_history").assertIsDisplayed()
+
+        val paymentId = loanRepo.loansFlow.value.single { it.id == settledId }.payments.single().id
+        composeTestRule.onNodeWithTag("btn_options_payment_history_$paymentId").performSemanticsAction(SemanticsActions.OnClick)
+        composeTestRule.onNodeWithTag("btn_delete_payment_history_$paymentId").performSemanticsAction(SemanticsActions.OnClick)
+        composeTestRule.onNodeWithTag("btn_confirm_delete_loan_payment").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("btn_close_payment_history").performSemanticsAction(SemanticsActions.OnClick)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("text_loans_history_empty").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("tab_loans_pending").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("loan_card_$settledId").assertIsDisplayed()
     }
 }

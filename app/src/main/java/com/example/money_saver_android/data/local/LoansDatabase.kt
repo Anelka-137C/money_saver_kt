@@ -26,7 +26,8 @@ data class LoanEntity(
     val amountLent: Double,
     val amountToReceive: Double,
     val note: String = "",
-    val savingCategory: String? = null
+    val savingCategory: String? = null,
+    val isReactivated: Boolean = false
 )
 
 @Entity(
@@ -177,6 +178,9 @@ interface LoanDao {
         }
     }
 
+    @Query("UPDATE loans SET isReactivated = :isReactivated WHERE id = :loanId AND isReactivated != :isReactivated")
+    suspend fun setLoanReactivated(loanId: Long, isReactivated: Boolean)
+
     @Transaction
     suspend fun recordPaymentAndReplaceInstallments(
         payment: LoanPaymentEntity,
@@ -184,6 +188,7 @@ interface LoanDao {
     ): Long {
         val paymentId = insertPayment(payment.copy(id = 0))
         syncInstallments(loanId = payment.loanId, installments = installments)
+        setLoanReactivated(loanId = payment.loanId, isReactivated = false)
         return paymentId
     }
 
@@ -194,6 +199,7 @@ interface LoanDao {
     ) {
         updatePayment(payment)
         syncInstallments(loanId = payment.loanId, installments = installments)
+        setLoanReactivated(loanId = payment.loanId, isReactivated = false)
     }
 
     @Transaction
@@ -204,6 +210,7 @@ interface LoanDao {
     ) {
         deletePaymentById(paymentId)
         syncInstallments(loanId = loanId, installments = installments)
+        setLoanReactivated(loanId = loanId, isReactivated = false)
     }
 
     @Query("SELECT * FROM loans WHERE savingCategory IS NOT NULL AND TRIM(savingCategory) != ''")
@@ -245,7 +252,7 @@ interface LoanDao {
 
 @Database(
     entities = [LoanEntity::class, LoanInstallmentEntity::class, LoanPaymentEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class LoansDatabase : RoomDatabase() {
@@ -362,6 +369,14 @@ abstract class LoansDatabase : RoomDatabase() {
                         }
                     }
                 }
+            }
+        }
+
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `loans` ADD COLUMN `isReactivated` INTEGER NOT NULL DEFAULT 0"
+                )
             }
         }
     }

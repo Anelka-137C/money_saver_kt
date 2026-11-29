@@ -1271,7 +1271,12 @@ class LoanPaymentsAdversarialTest {
         v1.close()
 
         val roomDb = Room.databaseBuilder(context, LoansDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(LoansDatabase.MIGRATION_1_2, LoansDatabase.MIGRATION_2_3, LoansDatabase.MIGRATION_3_4)
+            .addMigrations(
+                LoansDatabase.MIGRATION_1_2,
+                LoansDatabase.MIGRATION_2_3,
+                LoansDatabase.MIGRATION_3_4,
+                LoansDatabase.MIGRATION_4_5
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -1384,7 +1389,12 @@ class LoanPaymentsAdversarialTest {
         v3.close()
 
         val roomDb = Room.databaseBuilder(context, LoansDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(LoansDatabase.MIGRATION_1_2, LoansDatabase.MIGRATION_2_3, LoansDatabase.MIGRATION_3_4)
+            .addMigrations(
+                LoansDatabase.MIGRATION_1_2,
+                LoansDatabase.MIGRATION_2_3,
+                LoansDatabase.MIGRATION_3_4,
+                LoansDatabase.MIGRATION_4_5
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -1808,9 +1818,11 @@ class LoanPaymentsAdversarialTest {
         }
         composeTestRule.waitForIdle()
 
-        // Open payment history sheet and attempt to delete the protected payment
-        composeTestRule.onNodeWithTag("btn_options_loan_$loanId").performScrollTo().performClick()
-        composeTestRule.onNodeWithTag("btn_payment_history_loan_$loanId").performClick()
+        // Settled loan lives in Historial tab; open payment history sheet and attempt to delete the protected payment
+        composeTestRule.onNodeWithTag("tab_loans_history").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("btn_options_history_loan_$loanId").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("btn_history_payment_history_loan_$loanId").performClick()
         composeTestRule.onNodeWithTag("sheet_loan_payment_history").assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("btn_options_payment_history_$paymentId")
@@ -1871,12 +1883,15 @@ class LoanPaymentsAdversarialTest {
         composeTestRule.onNodeWithTag("btn_payment_full_amount").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("text_payment_will_settle").performScrollTo().assertIsDisplayed()
 
-        // Pick destination saving category and save -> card transitions to settled & hides register payment button
+        // Pick destination saving category and save -> loan moves automatically to Historial tab
         composeTestRule.onNodeWithTag("selector_payment_saving_category").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("payment_saving_option_Emergencias").performClick()
         composeTestRule.onNodeWithTag("btn_save_payment_dialog").performScrollTo().performClick()
         composeTestRule.waitForIdle()
 
+        composeTestRule.onNodeWithTag("loan_card_$loanId").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("tab_loans_history").performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("loan_settled_badge_$loanId", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("btn_register_payment_$loanId").assertDoesNotExist()
     }

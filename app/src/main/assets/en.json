@@ -396,17 +396,28 @@
     "header": {
       "title": "Loans"
     },
+    "tabs": {
+      "pending": "Pending debts",
+      "history": "History"
+    },
     "summary": {
       "total_receivable": "Total receivable",
-      "paid": "Paid"
+      "paid": "Paid",
+      "total_lent": "Total lent",
+      "total_paid": "Total paid"
     },
     "section": {
       "pending_title": "Pending debts",
+      "history_title": "Loan history",
       "count_singular": "loan",
-      "count_plural": "loans"
+      "count_plural": "loans",
+      "record_singular": "record",
+      "record_plural": "records"
     },
     "empty": {
-      "message": "You have no registered loans yet"
+      "message": "You have no registered loans yet",
+      "pending_message": "You have no pending debts",
+      "history_message": "You have no completed loans yet"
     },
     "actions": {
       "register_loan": "Register loan",
@@ -460,6 +471,8 @@
     },
     "options": {
       "payment_history": "Payment history",
+      "view_payment_history": "View payment history",
+      "reactivate": "Reactivate debt",
       "manage_installments": "Add installments",
       "edit": "Edit loan",
       "delete": "Delete loan"
@@ -520,6 +533,7 @@
       "saved": "Loan registered successfully",
       "updated": "Loan updated successfully",
       "deleted": "Loan deleted successfully",
+      "reactivated": "Debt reactivated in Pending debts",
       "schedule_updated": "Payment schedule updated",
       "payment_saved": "Payment recorded successfully",
       "payment_updated": "Payment updated successfully",

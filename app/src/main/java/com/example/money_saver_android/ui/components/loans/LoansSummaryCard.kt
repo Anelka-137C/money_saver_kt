@@ -38,19 +38,34 @@ import com.example.money_saver_android.domain.CurrencyFormatter
 import com.example.money_saver_android.i18n.t
 import com.example.money_saver_android.ui.theme.BorderColor
 import com.example.money_saver_android.ui.theme.CardBackground
+import com.example.money_saver_android.ui.theme.GreenAccent
 import com.example.money_saver_android.ui.theme.GreenLight
 import com.example.money_saver_android.ui.theme.TextPrimary
 import com.example.money_saver_android.ui.theme.TextSecondary
 
 private val LoanPurpleAccent = Color(0xFFA855F7)
 
+enum class LoansSummaryVariant {
+    PENDING,
+    HISTORY
+}
+
 @Composable
 fun LoansSummaryCard(
-    totalReceivable: Double,
-    totalPaid: Double,
+    primaryAmount: Double,
+    secondaryAmount: Double,
     currency: Currency,
+    variant: LoansSummaryVariant = LoansSummaryVariant.PENDING,
     modifier: Modifier = Modifier
 ) {
+    val isHistory = variant == LoansSummaryVariant.HISTORY
+    val accentColor = if (isHistory) GreenAccent else LoanPurpleAccent
+    val primaryLabel = t(if (isHistory) "loans.summary.total_lent" else "loans.summary.total_receivable")
+    val secondaryLabel = t(if (isHistory) "loans.summary.total_paid" else "loans.summary.paid")
+    val primaryTestTag = if (isHistory) "text_loans_history_total_lent" else "text_loans_total_receivable"
+    val secondaryTestTag = if (isHistory) "text_loans_history_total_paid" else "text_loans_total_paid"
+    val iconTestTag = if (isHistory) "icon_loans_summary_history" else "icon_loans_summary_pending"
+
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -70,23 +85,43 @@ fun LoansSummaryCard(
                 modifier = Modifier
                     .size(44.dp)
                     .clip(CircleShape)
-                    .background(LoanPurpleAccent.copy(alpha = 0.16f)),
+                    .background(accentColor.copy(alpha = 0.16f))
+                    .testTag(iconTestTag),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.size(22.dp)) {
                     val stroke = Stroke(width = 2.dp.toPx())
-                    drawRoundRect(
-                        color = LoanPurpleAccent,
-                        topLeft = Offset(1.dp.toPx(), 4.dp.toPx()),
-                        size = Size(size.width - 2.dp.toPx(), size.height - 7.dp.toPx()),
-                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-                        style = stroke
-                    )
-                    drawCircle(
-                        color = LoanPurpleAccent,
-                        radius = 1.8.dp.toPx(),
-                        center = Offset(size.width * 0.76f, size.height * 0.52f)
-                    )
+                    if (isHistory) {
+                        val barWidth = 5.5.dp.toPx()
+                        val radius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
+                        drawRoundRect(
+                            color = accentColor,
+                            topLeft = Offset(4.dp.toPx(), 9.dp.toPx()),
+                            size = Size(barWidth, size.height - 11.dp.toPx()),
+                            cornerRadius = radius,
+                            style = stroke
+                        )
+                        drawRoundRect(
+                            color = accentColor,
+                            topLeft = Offset(12.5.dp.toPx(), 4.dp.toPx()),
+                            size = Size(barWidth, size.height - 6.dp.toPx()),
+                            cornerRadius = radius,
+                            style = stroke
+                        )
+                    } else {
+                        drawRoundRect(
+                            color = accentColor,
+                            topLeft = Offset(1.dp.toPx(), 4.dp.toPx()),
+                            size = Size(size.width - 2.dp.toPx(), size.height - 7.dp.toPx()),
+                            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                            style = stroke
+                        )
+                        drawCircle(
+                            color = accentColor,
+                            radius = 1.8.dp.toPx(),
+                            center = Offset(size.width * 0.76f, size.height * 0.52f)
+                        )
+                    }
                 }
             }
 
@@ -94,17 +129,17 @@ fun LoansSummaryCard(
 
             Column(modifier = Modifier.weight(1.25f)) {
                 Text(
-                    text = t("loans.summary.total_receivable"),
+                    text = primaryLabel,
                     color = TextSecondary,
                     fontSize = 12.sp
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = CurrencyFormatter.format(totalReceivable, currency),
+                    text = CurrencyFormatter.format(primaryAmount, currency),
                     color = TextPrimary,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.testTag("text_loans_total_receivable")
+                    modifier = Modifier.testTag(primaryTestTag)
                 )
             }
 
@@ -121,17 +156,17 @@ fun LoansSummaryCard(
                 verticalArrangement = Arrangement.Center
             ) {
                 Text(
-                    text = t("loans.summary.paid"),
+                    text = secondaryLabel,
                     color = TextSecondary,
                     fontSize = 12.sp
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = CurrencyFormatter.format(totalPaid, currency),
+                    text = CurrencyFormatter.format(secondaryAmount, currency),
                     color = GreenLight,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.testTag("text_loans_total_paid")
+                    modifier = Modifier.testTag(secondaryTestTag)
                 )
             }
         }

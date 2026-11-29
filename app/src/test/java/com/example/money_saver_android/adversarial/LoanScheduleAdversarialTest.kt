@@ -527,7 +527,12 @@ class LoanScheduleAdversarialTest {
         v1.close()
 
         val roomDb = Room.databaseBuilder(context, LoansDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(LoansDatabase.MIGRATION_1_2, LoansDatabase.MIGRATION_2_3, LoansDatabase.MIGRATION_3_4)
+            .addMigrations(
+                LoansDatabase.MIGRATION_1_2,
+                LoansDatabase.MIGRATION_2_3,
+                LoansDatabase.MIGRATION_3_4,
+                LoansDatabase.MIGRATION_4_5
+            )
             .allowMainThreadQueries()
             .build()
 

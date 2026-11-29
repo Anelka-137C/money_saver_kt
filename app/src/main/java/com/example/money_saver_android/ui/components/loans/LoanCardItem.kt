@@ -115,20 +115,7 @@ fun LoanCardItem(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(avatarColor),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = buildPersonInitials(loan.personName),
-                        color = Color.White,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                LoanPersonAvatar(personName = loan.personName)
 
                 Spacer(modifier = Modifier.width(12.dp))
 
@@ -239,29 +226,7 @@ fun LoanCardItem(
             }
 
             if (loan.isSettled) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(GreenAccent.copy(alpha = 0.16f))
-                        .border(1.dp, GreenAccent.copy(alpha = 0.45f), RoundedCornerShape(50))
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                        .testTag("loan_settled_badge_${loan.id}"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = null,
-                        tint = GreenAccent,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = t("loans.card.settled_badge"),
-                        color = GreenAccent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                LoanSettledBadge(loanId = loan.id)
             } else if (badgeInfo != null) {
                 val formattedDate = formatLoanShortDate(badgeInfo.nextDueDate, language)
                 val dueTemplate = t("loans.card.due_prefix")
@@ -422,6 +387,59 @@ internal fun MetricDivider() {
             .fillMaxHeight()
             .background(BorderColor)
     )
+}
+
+@Composable
+internal fun LoanPersonAvatar(
+    personName: String,
+    modifier: Modifier = Modifier
+) {
+    val avatarColor = loanAvatarColor(personName)
+    Box(
+        modifier = modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(avatarColor),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = buildPersonInitials(personName),
+            color = Color.White,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+internal fun LoanSettledBadge(
+    loanId: Long,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(GreenAccent.copy(alpha = 0.16f))
+            .border(1.dp, GreenAccent.copy(alpha = 0.45f), RoundedCornerShape(50))
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+            .testTag("loan_settled_badge_$loanId"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.CheckCircle,
+            contentDescription = null,
+            tint = GreenAccent,
+            modifier = Modifier.size(13.dp)
+        )
+        Text(
+            text = t("loans.card.settled_badge"),
+            color = GreenAccent,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
 }
 
 internal fun loanAvatarColor(personName: String): Color =

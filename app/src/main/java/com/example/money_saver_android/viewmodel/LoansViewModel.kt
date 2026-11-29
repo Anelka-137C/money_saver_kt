@@ -59,10 +59,20 @@ enum class LoanCreationPaymentMode {
     INSTALLMENTS
 }
 
+enum class LoansTab {
+    PENDING,
+    HISTORY
+}
+
 data class LoansUiState(
+    val selectedTab: LoansTab = LoansTab.PENDING,
     val loans: List<Loan> = emptyList(),
+    val activeLoans: List<Loan> = emptyList(),
+    val historyLoans: List<Loan> = emptyList(),
     val totalReceivable: Double = 0.0,
     val totalPaid: Double = 0.0,
+    val historyTotalLent: Double = 0.0,
+    val historyTotalPaid: Double = 0.0,
     val savingsBalances: List<SavingsCategoryBalance> = emptyList(),
     val editSavingsBalances: List<SavingsCategoryBalance> = emptyList(),
     val savingCategories: List<Category> = emptyList(),
@@ -118,6 +128,7 @@ class LoansViewModel(
         const val MSG_LOAN_SAVED = "loans.messages.saved"
         const val MSG_LOAN_UPDATED = "loans.messages.updated"
         const val MSG_LOAN_DELETED = "loans.messages.deleted"
+        const val MSG_LOAN_REACTIVATED = "loans.messages.reactivated"
         const val MSG_SCHEDULE_UPDATED = "loans.messages.schedule_updated"
         const val MSG_PAYMENT_SAVED = "loans.messages.payment_saved"
         const val MSG_PAYMENT_UPDATED = "loans.messages.payment_updated"
@@ -153,11 +164,17 @@ class LoansViewModel(
             loanUseCase.getAllLoans()
                 .catch { emit(emptyList()) }
                 .collect { loanList ->
+                    val active = loanUseCase.filterActiveLoans(loanList)
+                    val history = loanUseCase.filterHistoryLoans(loanList)
                     _uiState.update { current ->
                         current.copy(
                             loans = loanList,
-                            totalReceivable = loanUseCase.calculateTotalReceivable(loanList),
-                            totalPaid = loanUseCase.calculateTotalPaid(loanList)
+                            activeLoans = active,
+                            historyLoans = history,
+                            totalReceivable = loanUseCase.calculateTotalReceivable(active),
+                            totalPaid = loanUseCase.calculateTotalPaid(active),
+                            historyTotalLent = loanUseCase.calculateTotalLent(history),
+                            historyTotalPaid = loanUseCase.calculateTotalPaid(history)
                         )
                     }
                 }
@@ -194,6 +211,43 @@ class LoansViewModel(
                         savingCategories = snapshot.categories
                     )
                 }
+            }
+        }
+    }
+
+    fun selectTab(tab: LoansTab) {
+        _uiState.update { it.copy(selectedTab = tab, errorMessage = null) }
+    }
+
+    fun reactivateLoan(loan: Loan) {
+        if (isSaving) return
+        isSaving = true
+        viewModelScope.launch {
+            try {
+                when (val result = loanUseCase.reactivateLoan(loan.id)) {
+                    is LoanResult.Success -> {
+                        _uiState.update {
+                            it.copy(
+                                errorMessage = null,
+                                toastMessage = MSG_LOAN_REACTIVATED
+                            )
+                        }
+                    }
+                    is LoanResult.Error -> {
+                        _uiState.update { it.copy(errorMessage = result.message) }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        errorMessage = e.message?.takeIf { msg -> msg.isNotBlank() }
+                            ?: "No se pudo reactivar la deuda"
+                    )
+                }
+            } finally {
+                isSaving = false
             }
         }
     }

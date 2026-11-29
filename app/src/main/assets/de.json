@@ -396,17 +396,28 @@
     "header": {
       "title": "Kredite"
     },
+    "tabs": {
+      "pending": "Offene Schulden",
+      "history": "Verlauf"
+    },
     "summary": {
       "total_receivable": "Gesamtforderung",
-      "paid": "Bezahlt"
+      "paid": "Bezahlt",
+      "total_lent": "Gesamt verliehen",
+      "total_paid": "Gesamt bezahlt"
     },
     "section": {
       "pending_title": "Offene Schulden",
+      "history_title": "Kreditverlauf",
       "count_singular": "Kredit",
-      "count_plural": "Kredite"
+      "count_plural": "Kredite",
+      "record_singular": "Eintrag",
+      "record_plural": "Einträge"
     },
     "empty": {
-      "message": "Sie haben noch keine Kredite registriert"
+      "message": "Sie haben noch keine Kredite registriert",
+      "pending_message": "Sie haben keine offenen Schulden",
+      "history_message": "Sie haben noch keine abgeschlossenen Kredite"
     },
     "actions": {
       "register_loan": "Kredit registrieren",
@@ -460,6 +471,8 @@
     },
     "options": {
       "payment_history": "Zahlungsverlauf",
+      "view_payment_history": "Zahlungsverlauf ansehen",
+      "reactivate": "Schuld reaktivieren",
       "manage_installments": "Raten hinzufügen",
       "edit": "Kredit bearbeiten",
       "delete": "Kredit löschen"
@@ -520,6 +533,7 @@
       "saved": "Kredit erfolgreich registriert",
       "updated": "Kredit erfolgreich aktualisiert",
       "deleted": "Kredit erfolgreich gelöscht",
+      "reactivated": "Schuld unter Offene Schulden reaktiviert",
       "schedule_updated": "Zahlungsplan aktualisiert",
       "payment_saved": "Zahlung erfolgreich erfasst",
       "payment_updated": "Zahlung erfolgreich aktualisiert",

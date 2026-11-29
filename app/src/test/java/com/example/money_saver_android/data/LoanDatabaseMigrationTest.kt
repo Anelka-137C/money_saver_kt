@@ -11,6 +11,7 @@ import com.example.money_saver_android.domain.model.LoanPayment
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,7 +50,12 @@ class LoanDatabaseMigrationTest {
         v1Db.close()
 
         val roomDb = Room.databaseBuilder(context, LoansDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(LoansDatabase.MIGRATION_1_2, LoansDatabase.MIGRATION_2_3, LoansDatabase.MIGRATION_3_4)
+            .addMigrations(
+                LoansDatabase.MIGRATION_1_2,
+                LoansDatabase.MIGRATION_2_3,
+                LoansDatabase.MIGRATION_3_4,
+                LoansDatabase.MIGRATION_4_5
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -146,7 +152,11 @@ class LoanDatabaseMigrationTest {
         v2Db.close()
 
         val roomDb = Room.databaseBuilder(context, LoansDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(LoansDatabase.MIGRATION_2_3, LoansDatabase.MIGRATION_3_4)
+            .addMigrations(
+                LoansDatabase.MIGRATION_2_3,
+                LoansDatabase.MIGRATION_3_4,
+                LoansDatabase.MIGRATION_4_5
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -245,7 +255,7 @@ class LoanDatabaseMigrationTest {
         v3Db.close()
 
         val roomDb = Room.databaseBuilder(context, LoansDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(LoansDatabase.MIGRATION_3_4)
+            .addMigrations(LoansDatabase.MIGRATION_3_4, LoansDatabase.MIGRATION_4_5)
             .allowMainThreadQueries()
             .build()
 
@@ -273,6 +283,91 @@ class LoanDatabaseMigrationTest {
             assertEquals(11L, after.payments.single().installmentId)
             assertEquals(0.0, after.installments.single { it.id == 10L }.paymentAmount, 0.001)
             assertEquals(100.0, after.installments.single { it.id == 11L }.paymentAmount, 0.001)
+        } finally {
+            roomDb.close()
+            dbFile.delete()
+        }
+    }
+
+    @Test
+    fun migration4To5_preservesExistingDataAndPersistsReactivationFlag() = runBlocking {
+        val context: Context = RuntimeEnvironment.getApplication()
+        val dbFile = File(context.cacheDir, "test_loans_migration_v4_v5_${System.nanoTime()}.db")
+        if (dbFile.exists()) dbFile.delete()
+
+        val v4Db = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        v4Db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `loans` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `personName` TEXT NOT NULL,
+                `amountLent` REAL NOT NULL,
+                `amountToReceive` REAL NOT NULL,
+                `note` TEXT NOT NULL,
+                `savingCategory` TEXT
+            )
+            """.trimIndent()
+        )
+        v4Db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `loan_installments` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `loanId` INTEGER NOT NULL,
+                `dueDate` TEXT NOT NULL,
+                `expectedAmount` REAL NOT NULL,
+                `paymentAmount` REAL NOT NULL DEFAULT 0.0,
+                FOREIGN KEY(`loanId`) REFERENCES `loans`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        v4Db.execSQL("CREATE INDEX IF NOT EXISTS `index_loan_installments_loanId` ON `loan_installments` (`loanId`)")
+        v4Db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `loan_payments` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `loanId` INTEGER NOT NULL,
+                `amount` REAL NOT NULL,
+                `paidAt` TEXT NOT NULL,
+                `savingCategory` TEXT NOT NULL,
+                `installmentId` INTEGER DEFAULT NULL,
+                FOREIGN KEY(`loanId`) REFERENCES `loans`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        v4Db.execSQL("CREATE INDEX IF NOT EXISTS `index_loan_payments_loanId` ON `loan_payments` (`loanId`)")
+        v4Db.execSQL(
+            "INSERT INTO `loans` (`id`, `personName`, `amountLent`, `amountToReceive`, `note`, `savingCategory`) " +
+                "VALUES (1, 'Elena', 500.0, 500.0, 'Viaje', 'Emergencias')"
+        )
+        v4Db.execSQL(
+            "INSERT INTO `loan_payments` (`id`, `loanId`, `amount`, `paidAt`, `savingCategory`, `installmentId`) " +
+                "VALUES (1, 1, 500.0, '2026-11-26 10:00', 'Emergencias', NULL)"
+        )
+        v4Db.version = 4
+        v4Db.close()
+
+        val roomDb = Room.databaseBuilder(context, LoansDatabase::class.java, dbFile.absolutePath)
+            .addMigrations(LoansDatabase.MIGRATION_4_5)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val repo = RoomLoanRepository(roomDb.loanDao())
+            val migrated = repo.getAllLoans().first().single()
+            assertFalse(migrated.isReactivated)
+            assertTrue(migrated.isInHistory)
+            assertEquals("2026-11-26", migrated.settledDateIso)
+
+            repo.setLoanReactivated(1L, true)
+            val reactivated = repo.getAllLoans().first().single()
+            assertTrue(reactivated.isReactivated)
+            assertFalse(reactivated.isInHistory)
+            assertEquals(1, reactivated.payments.size)
+
+            repo.deletePayment(loanId = 1L, paymentId = 1L, updatedInstallments = emptyList())
+            val afterDeletePayment = repo.getAllLoans().first().single()
+            assertFalse(afterDeletePayment.isReactivated)
+            assertFalse(afterDeletePayment.isInHistory)
         } finally {
             roomDb.close()
             dbFile.delete()

@@ -28,6 +28,13 @@ sealed class LoanResult {
     data class Error(val message: String) : LoanResult()
 }
 
+data class LoanTabMetrics(
+    val activeReceivable: Double,
+    val activePaid: Double,
+    val historyLent: Double,
+    val historyPaid: Double
+)
+
 data class LoanInstallmentInput(
     val dueDate: String,
     val expectedAmountInput: String,
@@ -219,24 +226,58 @@ class LoanUseCase(
 
     fun getSavingCategories(): Flow<List<Category>> = savingsRepository?.getAllCategories() ?: emptyFlow()
 
-    fun calculateTotalReceivable(loans: List<Loan>): Double {
+    fun filterActiveLoans(loans: List<Loan>): List<Loan> = loans.filter { !it.isInHistory }
+
+    fun filterHistoryLoans(loans: List<Loan>): List<Loan> =
+        loans
+            .filter { it.isInHistory }
+            .sortedWith(
+                compareByDescending<Loan> { it.lastPaymentPaidAt.orEmpty() }
+                    .thenByDescending { it.id }
+            )
+
+    private fun sumLoanMetric(loans: List<Loan>, selector: (Loan) -> Double): Double {
         val totalDecimal = loans
-            .filter { it.pendingAmount.isFinite() && it.pendingAmount > 0.0 }
-            .map { it.pendingAmount }
+            .map(selector)
+            .filter { it.isFinite() && it > 0.0 }
             .sumBigDecimal()
         if (totalDecimal <= BigDecimal.ZERO) return 0.0
         val total = totalDecimal.toDouble()
         return if (total.isFinite()) total else Double.MAX_VALUE
     }
 
-    fun calculateTotalPaid(loans: List<Loan>): Double {
-        val totalDecimal = loans
-            .filter { it.paidAmount.isFinite() && it.paidAmount > 0.0 }
-            .map { it.paidAmount }
-            .sumBigDecimal()
-        if (totalDecimal <= BigDecimal.ZERO) return 0.0
-        val total = totalDecimal.toDouble()
-        return if (total.isFinite()) total else Double.MAX_VALUE
+    fun calculateTotalReceivable(loans: List<Loan>): Double =
+        sumLoanMetric(loans) { it.pendingAmount }
+
+    fun calculateTotalPaid(loans: List<Loan>): Double =
+        sumLoanMetric(loans) { it.paidAmount }
+
+    fun calculateTotalLent(loans: List<Loan>): Double =
+        sumLoanMetric(loans) { it.amountLent }
+
+    fun calculateTabMetrics(loans: List<Loan>): LoanTabMetrics {
+        val active = filterActiveLoans(loans)
+        val history = filterHistoryLoans(loans)
+        return LoanTabMetrics(
+            activeReceivable = calculateTotalReceivable(active),
+            activePaid = calculateTotalPaid(active),
+            historyLent = calculateTotalLent(history),
+            historyPaid = calculateTotalPaid(history)
+        )
+    }
+
+    suspend fun reactivateLoan(loanId: Long): LoanResult {
+        return loanMutex.withLock {
+            val existingLoan = loanRepository.getAllLoans().first().find { it.id == loanId }
+                ?: return@withLock LoanResult.Error("Préstamo no encontrado")
+            if (!existingLoan.isSettled) {
+                return@withLock LoanResult.Error("Solo se pueden reactivar préstamos completados")
+            }
+            if (!existingLoan.isReactivated) {
+                loanRepository.setLoanReactivated(loanId = loanId, isReactivated = true)
+            }
+            LoanResult.Success
+        }
     }
 
     fun previewInstallmentsAfterPayment(
@@ -656,6 +697,9 @@ class LoanUseCase(
                 payment = updatedPayment.copy(installmentId = resolvedTargetInstallment?.id),
                 updatedInstallments = updatedInstallments.map { it.copy(loanId = loan.id) }
             )
+            if (loan.isReactivated) {
+                loanRepository.setLoanReactivated(loanId = loan.id, isReactivated = false)
+            }
             LoanResult.Success
         }
     }
@@ -690,6 +734,9 @@ class LoanUseCase(
                 paymentId = paymentId,
                 updatedInstallments = updatedInstallments.map { it.copy(loanId = loanId) }
             )
+            if (loan.isReactivated) {
+                loanRepository.setLoanReactivated(loanId = loanId, isReactivated = false)
+            }
             LoanResult.Success
         }
     }
@@ -1017,7 +1064,8 @@ class LoanUseCase(
                     note = trimmedNote,
                     savingCategory = resolvedCategory,
                     installments = validatedInstallments.map { it.copy(loanId = loanId) },
-                    payments = existingLoan.payments
+                    payments = existingLoan.payments,
+                    isReactivated = false
                 )
             )
             LoanResult.Success

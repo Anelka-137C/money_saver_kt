@@ -20,6 +20,7 @@ interface LoanRepository {
     suspend fun recordPayment(payment: LoanPayment, updatedInstallments: List<LoanInstallment>) {}
     suspend fun updatePayment(payment: LoanPayment, updatedInstallments: List<LoanInstallment>) {}
     suspend fun deletePayment(loanId: Long, paymentId: Long, updatedInstallments: List<LoanInstallment>) {}
+    suspend fun setLoanReactivated(loanId: Long, isReactivated: Boolean) {}
     suspend fun reassignSavingCategory(oldName: String, newName: String) {}
 }
 
@@ -78,6 +79,10 @@ class RoomLoanRepository(
         )
     }
 
+    override suspend fun setLoanReactivated(loanId: Long, isReactivated: Boolean) {
+        dao.setLoanReactivated(loanId = loanId, isReactivated = isReactivated)
+    }
+
     override suspend fun reassignSavingCategory(oldName: String, newName: String) {
         dao.reassignSavingCategory(oldCategoryName = oldName, newCategoryName = newName)
     }
@@ -89,7 +94,8 @@ fun LoanEntity.toDomain(): Loan = Loan(
     amountLent = amountLent,
     amountToReceive = amountToReceive,
     note = note,
-    savingCategory = savingCategory.orEmpty()
+    savingCategory = savingCategory.orEmpty(),
+    isReactivated = isReactivated
 )
 
 fun LoanInstallmentEntity.toDomain(): LoanInstallment = LoanInstallment(
@@ -124,7 +130,8 @@ fun Loan.toEntity(): LoanEntity = LoanEntity(
     amountLent = amountLent,
     amountToReceive = amountToReceive,
     note = note,
-    savingCategory = savingCategory.takeIf { it.isNotBlank() }
+    savingCategory = savingCategory.takeIf { it.isNotBlank() },
+    isReactivated = isReactivated
 )
 
 fun LoanInstallment.toEntity(loanId: Long = this.loanId): LoanInstallmentEntity = LoanInstallmentEntity(
