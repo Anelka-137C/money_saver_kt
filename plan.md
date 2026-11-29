@@ -1,32 +1,147 @@
-## Story
-Como usuario, quiero visualizar mis préstamos organizados en dos pestañas de vigentes e histórico, para distinguir fácilmente los préstamos pendientes de los ya saldados.
+# Plan de Implementación: Corregir crash al pulsar Respaldar / Restaurar en Google Drive
 
-## Acceptance criteria
-- [ ] **Given** que el usuario tiene préstamos vigentes y préstamos saldados, **when** abre la pantalla de Préstamos y alterna entre las pestañas "Deudas pendientes" e "Historial", **then** cada pestaña muestra únicamente los préstamos que le corresponden con su encabezado de sección ("Deudas pendientes" con contador de préstamos y "Historial de préstamos" con contador de registros), su mensaje de estado vacío dedicado, y el botón inferior "+ Registrar préstamo" visible únicamente en "Deudas pendientes" (mientras el botón `+` superior permanece disponible en ambas); además, al saldar un préstamo o al editar/eliminar un pago dejándolo nuevamente pendiente, el préstamo cambia automáticamente de pestaña.
-- [ ] **Given** que el usuario está en la pantalla de Préstamos, **when** visualiza la pestaña "Deudas pendientes", **then** la tarjeta de resumen superior muestra el ícono de cartera morado con "Total por cobrar" y "Pagado" calculados únicamente sobre los préstamos vigentes; y **when** cambia a "Historial", **then** la tarjeta de resumen cambia al ícono de barras verde y muestra "Total prestado" y "Total pagado" de los préstamos en historial.
-- [ ] **Given** que existen préstamos completados en la pestaña "Historial", **when** el usuario visualiza la lista, **then** cada préstamo se muestra en una tarjeta compacta fiel al diseño de referencia (avatar con iniciales, nombre, monto prestado y monto pagado, badge verde "Completado", fecha del último pago y menú de 3 puntos) con únicamente 2 opciones en su menú: "Reactivar deuda" (que mueve el préstamo de vuelta a "Deudas pendientes" sin alterar sus pagos ni ahorros para editarlo o gestionarlo desde vigentes) y "Ver historial de pagos" (que abre el detalle de abonos de ese préstamo).
+## Descripción del Problema y Causa Raíz
 
-## Plan
-- Persistencia y dominio: extender directamente el modelo y la tabla existente de préstamos (sin crear nuevas entidades ni tablas) con el indicador de reactivación, agregar la operación de reactivar un préstamo saldado sin modificar pagos ni ahorros, el cálculo de totales separados para vigentes e historial y la obtención de la fecha de liquidación y ordenamiento cronológico del historial.
-- Estado de presentación: añadir la pestaña activa al estado de Préstamos, particionar los préstamos en vigentes (pendientes o reactivados) e historial (completados no reactivados), exponer las métricas contextuales de cada pestaña y conectar la acción de reactivar deuda.
-- Navegación por pestañas y resumen contextual: agregar el selector tipo píldora ("Deudas pendientes" / "Historial") con iconos y estado activo verde fiel al diseño, adaptar la tarjeta de resumen superior según la pestaña activa y ocultar el botón inferior "+ Registrar préstamo" en "Historial".
-- Tarjeta compacta de historial e i18n: crear la tarjeta compacta de préstamo completado fiel al diseño con su menú de 3 puntos de 2 opciones ("Reactivar deuda" y "Ver historial de pagos"), su estado vacío dedicado y todas las etiquetas nuevas traducidas en los 4 idiomas soportados (`es`, `en`, `de`, `pt`).
-- Verificación: agregar y ajustar pruebas de migración, dominio, estado de pantalla e interfaz para cubrir el cambio de pestañas, los totales por pestaña, el diseño compacto del historial, la reactivación sin alterar ahorros/pagos y la transición automática entre pestañas.
+Al pulsar cualquiera de los dos botones de la sección **Respaldo en Google Drive** en `app/src/main/java/com/example/money_saver_android/ui/SettingsView.kt` (*"Respaldar en Google Drive"* o *"Restaurar desde Google Drive"*), la aplicación se cierra abruptamente.
 
-## Out of scope
-- Filtros o buscador por persona, rango de fechas o categoría dentro de la pestaña "Historial".
-- Botón de retroceso en el encabezado (la pantalla continúa integrada en la barra de navegación inferior con título "Préstamos" y botón `+` superior).
-- Eliminar préstamos directamente desde la pestaña "Historial" (para editar o eliminar un préstamo completado primero se reactiva a "Deudas pendientes").
-- Incluir préstamos en el respaldo/restauración de Google Drive.
+### Diagnóstico Técnico
 
-## Suggestions (your call)
-- Reutilizar la tarjeta de resumen actual parametrizando su ícono, colores y etiquetas (en lugar de duplicar el layout), ya que ambas pestañas comparten la misma estructura de dos métricas con separador vertical.
-- Extraer la tarjeta compacta del historial como un componente dedicado reutilizando los helpers de avatar e iniciales ya compartidos entre las tarjetas vigentes y el detalle de pagos.
+En el commit de seguridad (`300e951`), `MainActivity.kt` cambió su clase base de `ComponentActivity` a `FragmentActivity` para poder usar `BiometricPrompt` (`androidx.biometric:biometric:1.1.0`).
 
-## Decisiones confirmadas
-- **Resumen en "Deudas pendientes":** "Pagado" suma únicamente lo abonado en los préstamos vigentes (pendientes/reactivados), manteniendo coherencia estricta con los elementos visibles en esa pestaña.
-- **Menú de 3 puntos en "Historial":** reemplaza la flecha `>` del mockup por el menú de 3 puntos con exactamente 2 opciones: **"Reactivar deuda"** y **"Ver historial de pagos"**.
-- **Comportamiento de "Reactivar deuda":** devuelve el préstamo a "Deudas pendientes" sin borrar ni modificar pagos ni ahorros disponibles; al guardar una edición o cambio de pagos desde vigentes, si el saldo pendiente sigue en cero vuelve automáticamente a "Historial", y si queda saldo pendiente permanece en "Deudas pendientes" hasta volver a saldarse.
-- **Botón inferior "+ Registrar préstamo":** visible solo en "Deudas pendientes" y oculto en "Historial" (el botón `+` superior se mantiene en ambas pestañas).
-- **Modelo y persistencia simples:** extender directamente el modelo de dominio y la entidad existente de préstamos sin crear nuevas entidades ni tablas adicionales.
-- **Fidelidad visual:** diseño basado en `design/historial_de_prestamos.png`.
+Al inspeccionar las dependencias resueltas en `app/build/outputs/logs/manifest-merger-debug-report.txt`:
+- `androidx.activity:activity-compose` resuelve **`androidx.activity:activity:1.8.2`**
+- `androidx.biometric:biometric:1.1.0` arrastra transitivamente **`androidx.fragment:fragment:1.2.5`** (el proyecto no declara `androidx.fragment` explícitamente)
+
+```mermaid
+flowchart TD
+    A["Usuario pulsa 'Respaldar' o 'Restaurar' en SettingsView"] --> B["MainActivity lanza createBackupLauncher / openBackupLauncher"]
+    B --> C["ActivityResultRegistry (androidx.activity:1.8.2) genera requestCode >= 65536 (bit 16+ activo)"]
+    C --> D["ActivityCompat.startActivityForResult llama a FragmentActivity.startActivityForResult"]
+    D --> E["FragmentActivity (androidx.fragment:1.2.5) ejecuta checkForValidRequestCode(requestCode)"]
+    E --> F["CRASH: IllegalArgumentException('Can only use lower 16 bits for requestCode')"]
+```
+
+Esta incompatibilidad entre `androidx.fragment < 1.3.0` y `androidx.activity >= 1.2.0` causa tres problemas críticos:
+1. **Crash inmediato al abrir el selector de respaldo (`CreateDocument`)**: `FragmentActivity` (`1.2.5`) rechaza el `requestCode >= 65536` generado por `ActivityResultRegistry` (`1.8.2`).
+2. **Crash inmediato al abrir el selector de restauración (`OpenDocument`)**: mismo fallo en `startActivityForResult`.
+3. **Crash al solicitar permiso de notificaciones (`POST_NOTIFICATIONS`) en Android 13+** tras completar un respaldo (`requestNotificationPermissionLauncher.launch(...)` falla en `validateRequestPermissionsRequestCode`), además de que `FragmentActivity.onActivityResult` en `1.2.5` interceptaba códigos `>= 65536` como resultados de fragmentos en lugar de delegarlos a `ActivityResultRegistry`.
+
+Adicionalmente, en `MainActivity.kt`, las llamadas `.launch(...)` no capturan `ActivityNotFoundException`, por lo que en dispositivos sin proveedor de documentos (`DocumentsUI`) la app cerraría inesperadamente y dejaría activa la supresión de `AppLockController`.
+
+---
+
+## Cambios Propuestos
+
+### 1. Dependencias Gradle
+
+Actualizar explícitamente `androidx.fragment` a `1.8.5` (compatible con `androidx.activity:1.8.2`, `androidx.core:1.13.1`, `androidx.lifecycle:2.8.3`, `androidx.biometric:1.1.0` y `compileSdk = 35`), eliminando la restricción heredada de 16 bits en `FragmentActivity` y garantizando la correcta delegación de `ActivityResultRegistry`.
+
+#### [MODIFY] `gradle/libs.versions.toml`
+Agregar la versión y librería de `androidx-fragment-ktx`:
+```toml
+[versions]
+# ...
+fragmentKtx = "1.8.5"
+
+[libraries]
+androidx-fragment-ktx = { group = "androidx.fragment", name = "fragment-ktx", version.ref = "fragmentKtx" }
+```
+
+#### [MODIFY] `app/build.gradle.kts`
+Declarar la dependencia en el bloque `dependencies`:
+```kotlin
+implementation(libs.androidx.fragment.ktx)
+```
+
+---
+
+### 2. Manejo defensivo de lanzamiento de pickers y permisos
+
+Asegurar que si el dispositivo no tiene una app compatible con `ACTION_CREATE_DOCUMENT` / `ACTION_OPEN_DOCUMENT` (`ActivityNotFoundException`), la app no haga crash, libere `appLockController.clearBackgroundLockSuppression()` y muestre el estado de error correspondiente en la UI.
+
+#### [MODIFY] `app/src/main/java/com/example/money_saver_android/viewmodel/SettingsViewModel.kt`
+Agregar dos métodos simples para reportar fallos al lanzar el selector del sistema sin sobreescribir operaciones en curso:
+```kotlin
+fun onBackupLaunchFailed() {
+    if (_uiState.value.backupStatus == BackupStatus.IN_PROGRESS) return
+    _uiState.update { it.copy(backupStatus = BackupStatus.ERROR) }
+}
+
+fun onRestoreLaunchFailed() {
+    if (_uiState.value.restoreStatus == RestoreStatus.READING ||
+        _uiState.value.restoreStatus == RestoreStatus.RESTORING
+    ) return
+    _uiState.update { it.copy(restoreStatus = RestoreStatus.ERROR) }
+}
+```
+
+#### [MODIFY] `app/src/main/java/com/example/money_saver_android/MainActivity.kt`
+Extraer el lanzamiento de ambos pickers y del permiso de notificaciones con captura de `ActivityNotFoundException` y limpieza de `appLockController`:
+```kotlin
+private fun launchCreateBackupPicker() {
+    settingsViewModel.clearBackupStatus()
+    appLockController.suppressNextBackgroundLock()
+    try {
+        createBackupLauncher.launch(BackupUseCase.BACKUP_FILE_NAME)
+    } catch (_: ActivityNotFoundException) {
+        appLockController.clearBackgroundLockSuppression()
+        settingsViewModel.onBackupLaunchFailed()
+    }
+}
+
+private fun launchRestoreBackupPicker() {
+    settingsViewModel.clearRestoreStatus()
+    appLockController.suppressNextBackgroundLock()
+    try {
+        openBackupLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
+    } catch (_: ActivityNotFoundException) {
+        appLockController.clearBackgroundLockSuppression()
+        settingsViewModel.onRestoreLaunchFailed()
+    }
+}
+```
+Y en `requestNotificationPermissionIfNeeded()`:
+```kotlin
+try {
+    requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+} catch (_: ActivityNotFoundException) {
+    appLockController.clearBackgroundLockSuppression()
+}
+```
+
+---
+
+### 3. Pruebas de Regresión en `MainActivity`
+
+Los tests anteriores de respaldo usaban `ComponentActivity` con lambdas simuladas, por lo que no detectaron el fallo al migrar `MainActivity` a `FragmentActivity`.
+
+#### [NEW] `app/src/test/java/com/example/money_saver_android/ui/MainActivityBackupLauncherTest.kt`
+Crear una suite Robolectric ejecutada directamente sobre `MainActivity` (que hereda de `FragmentActivity`) para verificar:
+1. Lanzar `createBackupLauncher` desde `MainActivity` no arroja `IllegalArgumentException` y dispara un `Intent` con acción `Intent.ACTION_CREATE_DOCUMENT`, tipo `"application/json"` y título `"money_saver_backup"`.
+2. Lanzar `openBackupLauncher` desde `MainActivity` no arroja `IllegalArgumentException` y dispara un `Intent` con acción `Intent.ACTION_OPEN_DOCUMENT` y `EXTRA_MIME_TYPES` esperados.
+3. Lanzar `requestNotificationPermissionLauncher` desde `MainActivity` no arroja `IllegalArgumentException`.
+4. Si no hay manejador para el `Intent` (`ActivityNotFoundException`), la app no crashea, limpia `appLockController.isBackgroundLockSuppressed()` y actualiza `backupStatus = ERROR` / `restoreStatus = ERROR`.
+
+---
+
+## Plan de Verificación
+
+### Pruebas Automatizadas
+1. Ejecutar la nueva suite de regresión sobre `MainActivity`:
+   ```bash
+   ./gradlew :app:testDebugUnitTest --tests "com.example.money_saver_android.ui.MainActivityBackupLauncherTest"
+   ```
+2. Ejecutar las suites existentes de seguridad y respaldo para asegurar compatibilidad con `BiometricPrompt` y `AppLockController`:
+   ```bash
+   ./gradlew :app:testDebugUnitTest --tests "com.example.money_saver_android.adversarial.AppLockSecurityAdversarialTest" --tests "com.example.money_saver_android.adversarial.BackupAndRestoreAdversarialTest" --tests "com.example.money_saver_android.ui.SettingsViewTest" --tests "com.example.money_saver_android.viewmodel.SettingsViewModelTest"
+   ```
+3. Compilar la APK de debug y verificar en `app/build/outputs/logs/manifest-merger-debug-report.txt` que `androidx.fragment:fragment` resuelve a `1.8.5` (y no `1.2.5`):
+   ```bash
+   ./gradlew :app:assembleDebug :app:testDebugUnitTest
+   ```
+
+### Verificación Manual
+1. Instalar la app en el dispositivo/emulador y navegar a la pestaña de **Ajustes**.
+2. Presionar **"Respaldar en Google Drive"** y confirmar que se abre el selector del sistema (Google Drive / Archivos) sin cerrar la app, y que al guardar aparece *"Respaldo guardado correctamente"* y se actualiza la fecha del último respaldo.
+3. Presionar **"Restaurar desde Google Drive"**, seleccionar el archivo respaldado y confirmar que aparece el diálogo de confirmación sin cerrar la app.
+4. (Opcional) Activar **Protección de acceso** en Ajustes y repetir pasos 2 y 3 para confirmar que tanto el desbloqueo biométrico/PIN como el retorno desde el selector funcionan correctamente.

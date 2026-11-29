@@ -1,6 +1,7 @@
 package com.example.money_saver_android
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -340,13 +341,39 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun requestNotificationPermissionIfNeeded() {
+    internal fun launchCreateBackupPicker() {
+        settingsViewModel.clearBackupStatus()
+        appLockController.suppressNextBackgroundLock()
+        try {
+            createBackupLauncher.launch(BackupUseCase.BACKUP_FILE_NAME)
+        } catch (_: ActivityNotFoundException) {
+            appLockController.clearBackgroundLockSuppression()
+            settingsViewModel.onBackupLaunchFailed()
+        }
+    }
+
+    internal fun launchRestoreBackupPicker() {
+        settingsViewModel.clearRestoreStatus()
+        appLockController.suppressNextBackgroundLock()
+        try {
+            openBackupLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
+        } catch (_: ActivityNotFoundException) {
+            appLockController.clearBackgroundLockSuppression()
+            settingsViewModel.onRestoreLaunchFailed()
+        }
+    }
+
+    internal fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
             appLockController.suppressNextBackgroundLock()
-            requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            try {
+                requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } catch (_: ActivityNotFoundException) {
+                appLockController.clearBackgroundLockSuppression()
+            }
         }
     }
 
@@ -434,16 +461,8 @@ class MainActivity : FragmentActivity() {
                         i18nManager = i18nManager,
                         requestedTab = requestedTab,
                         onRequestedTabConsumed = { requestedTab = null },
-                        onCreateBackupClick = {
-                            settingsViewModel.clearBackupStatus()
-                            appLockController.suppressNextBackgroundLock()
-                            createBackupLauncher.launch(BackupUseCase.BACKUP_FILE_NAME)
-                        },
-                        onRestoreBackupClick = {
-                            settingsViewModel.clearRestoreStatus()
-                            appLockController.suppressNextBackgroundLock()
-                            openBackupLauncher.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
-                        },
+                        onCreateBackupClick = ::launchCreateBackupPicker,
+                        onRestoreBackupClick = ::launchRestoreBackupPicker,
                         onRestoreConfirmed = {
                             periodViewModel.checkActivePeriod()
                         },

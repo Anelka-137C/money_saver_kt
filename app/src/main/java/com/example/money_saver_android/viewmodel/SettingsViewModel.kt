@@ -181,6 +181,11 @@ class SettingsViewModel(
         _uiState.update { it.copy(backupStatus = BackupStatus.CANCELLED) }
     }
 
+    fun onBackupLaunchFailed() {
+        if (_uiState.value.backupStatus == BackupStatus.IN_PROGRESS) return
+        _uiState.update { it.copy(backupStatus = BackupStatus.ERROR) }
+    }
+
     fun clearBackupStatus() {
         if (_uiState.value.backupStatus == BackupStatus.IN_PROGRESS) return
         _uiState.update { it.copy(backupStatus = BackupStatus.IDLE) }
@@ -246,6 +251,13 @@ class SettingsViewModel(
             _uiState.value.restoreStatus == RestoreStatus.RESTORING
         ) return
         _uiState.update { it.copy(restoreStatus = RestoreStatus.CANCELLED) }
+    }
+
+    fun onRestoreLaunchFailed() {
+        if (_uiState.value.restoreStatus == RestoreStatus.READING ||
+            _uiState.value.restoreStatus == RestoreStatus.RESTORING
+        ) return
+        _uiState.update { it.copy(restoreStatus = RestoreStatus.ERROR) }
     }
 
     fun confirmRestore(onRestored: () -> Unit = {}) {
