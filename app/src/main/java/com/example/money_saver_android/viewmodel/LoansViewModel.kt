@@ -14,6 +14,7 @@ import com.example.money_saver_android.domain.usecase.LoanUseCase
 import com.example.money_saver_android.domain.usecase.PartialPaymentScheduleOption
 import com.example.money_saver_android.domain.usecase.SavingsCategoryBalance
 import com.example.money_saver_android.domain.usecase.calculateSavingsNetBalances
+import com.example.money_saver_android.domain.usecase.isValidLoanIsoDate
 import com.example.money_saver_android.domain.usecase.parseLoanAmount
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
+import java.util.Collections
 import java.util.UUID
 
 data class LoanInstallmentDraft(
@@ -150,6 +152,7 @@ class LoansViewModel(
     val uiState: StateFlow<LoansUiState> = _uiState.asStateFlow()
 
     private var isSaving: Boolean = false
+    private val reactivatingLoanIds: MutableSet<Long> = Collections.synchronizedSet(mutableSetOf())
     private var latestSavingsSnapshot: SavingsBalanceSnapshot? = null
 
     private data class SavingsBalanceSnapshot(
@@ -220,8 +223,7 @@ class LoansViewModel(
     }
 
     fun reactivateLoan(loan: Loan) {
-        if (isSaving) return
-        isSaving = true
+        if (!reactivatingLoanIds.add(loan.id)) return
         viewModelScope.launch {
             try {
                 when (val result = loanUseCase.reactivateLoan(loan.id)) {
@@ -247,7 +249,7 @@ class LoansViewModel(
                     )
                 }
             } finally {
-                isSaving = false
+                reactivatingLoanIds.remove(loan.id)
             }
         }
     }
@@ -1137,8 +1139,27 @@ class LoansViewModel(
 
         if (cmp > 0) {
             val delta = newPendingTarget.subtract(currentRemaining)
-            val targetIdx = items.indexOfLast { it.remaining > BigDecimal.ZERO }.takeIf { it >= 0 } ?: items.lastIndex
-            items[targetIdx].expected = items[targetIdx].expected.add(delta)
+            val unpaidIdx = items.indexOfLast { it.remaining > BigDecimal.ZERO }
+            if (unpaidIdx >= 0) {
+                items[unpaidIdx].expected = items[unpaidIdx].expected.add(delta)
+            } else {
+                val today = loanUseCase.todayIso().trim { it.isWhitespace() }
+                val lastItem = items.last()
+                val lastDueDate = lastItem.dueDate.trim { it.isWhitespace() }
+                val isLastPastDate = isValidLoanIsoDate(today) && lastDueDate < today
+                if (lastItem.paid <= BigDecimal.ZERO && !isLastPastDate) {
+                    lastItem.expected = lastItem.expected.add(delta)
+                } else {
+                    items.add(
+                        MutableDraft(
+                            dueDate = today,
+                            expected = delta,
+                            persistedId = 0L,
+                            paid = BigDecimal.ZERO
+                        )
+                    )
+                }
+            }
         } else {
             var toReduce = currentRemaining.subtract(newPendingTarget)
             val keptReversed = mutableListOf<MutableDraft>()

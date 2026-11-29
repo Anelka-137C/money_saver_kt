@@ -470,6 +470,7 @@
       "save_button": "Save loan"
     },
     "options": {
+      "options_content_desc": "Options",
       "payment_history": "Payment history",
       "view_payment_history": "View payment history",
       "reactivate": "Reactivate debt",

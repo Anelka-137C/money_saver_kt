@@ -470,6 +470,7 @@
       "save_button": "Salvar empréstimo"
     },
     "options": {
+      "options_content_desc": "Opções",
       "payment_history": "Histórico de pagamentos",
       "view_payment_history": "Ver histórico de pagamentos",
       "reactivate": "Reativar dívida",

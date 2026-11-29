@@ -31,6 +31,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,6 +86,20 @@ fun LoansView(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val activeI18n = i18nManager ?: LocalI18nManager.current
+    var savedTabName by rememberSaveable { mutableStateOf(state.selectedTab.name) }
+    val savedTab = LoansTab.entries.find { it.name == savedTabName } ?: LoansTab.PENDING
+    var lastSyncedViewModel by remember { mutableStateOf<LoansViewModel?>(null) }
+
+    LaunchedEffect(loansViewModel, state.selectedTab) {
+        if (lastSyncedViewModel !== loansViewModel) {
+            lastSyncedViewModel = loansViewModel
+            if (state.selectedTab != savedTab) {
+                loansViewModel.selectTab(savedTab)
+            }
+        } else if (state.selectedTab != savedTab) {
+            savedTabName = state.selectedTab.name
+        }
+    }
 
     LaunchedEffect(state.toastMessage) {
         state.toastMessage?.let { messageKey ->
@@ -131,7 +149,10 @@ fun LoansView(
 
         LoansTabSelector(
             selectedTab = state.selectedTab,
-            onTabSelected = loansViewModel::selectTab
+            onTabSelected = { tab ->
+                savedTabName = tab.name
+                loansViewModel.selectTab(tab)
+            }
         )
 
         if (state.selectedTab == LoansTab.PENDING) {
@@ -230,15 +251,19 @@ fun LoansView(
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .testTag(if (isPendingTab) "list_loans_pending" else "list_loans_history"),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (isPendingTab) {
+        val pendingScrollState = rememberScrollState()
+        val historyScrollState = rememberScrollState()
+        val listModifier = Modifier
+            .fillMaxWidth()
+            .weight(1f)
+
+        if (isPendingTab) {
+            Column(
+                modifier = listModifier
+                    .verticalScroll(pendingScrollState)
+                    .testTag("list_loans_pending"),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 if (state.activeLoans.isEmpty()) {
                     val emptyKey = if (state.historyLoans.isNotEmpty()) {
                         "loans.empty.pending_message"
@@ -265,7 +290,14 @@ fun LoansView(
                         )
                     }
                 }
-            } else {
+            }
+        } else {
+            Column(
+                modifier = listModifier
+                    .verticalScroll(historyScrollState)
+                    .testTag("list_loans_history"),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 if (state.historyLoans.isEmpty()) {
                     LoansEmptyCard(
                         message = t("loans.empty.history_message"),

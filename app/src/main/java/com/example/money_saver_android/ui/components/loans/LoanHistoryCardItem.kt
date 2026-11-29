@@ -61,7 +61,8 @@ fun LoanHistoryCardItem(
     val formattedSettledDate = loan.settledDateIso
         ?.let { formatLoanShortDate(it, language) }
         .orEmpty()
-    val summaryAmounts = "${CurrencyFormatter.format(loan.amountLent, currency)} • " +
+    val safeAmountLent = if (loan.amountLent.isFinite() && loan.amountLent > 0.0) loan.amountLent else 0.0
+    val summaryAmounts = "${CurrencyFormatter.format(safeAmountLent, currency)} • " +
         "${t("loans.card.paid")}: ${CurrencyFormatter.format(loan.paidAmount, currency)}"
 
     Card(
@@ -130,7 +131,7 @@ fun LoanHistoryCardItem(
                 ) {
                     Icon(
                         imageVector = Icons.Default.MoreVert,
-                        contentDescription = "Options",
+                        contentDescription = t("loans.options.options_content_desc"),
                         tint = TextSecondary
                     )
                 }

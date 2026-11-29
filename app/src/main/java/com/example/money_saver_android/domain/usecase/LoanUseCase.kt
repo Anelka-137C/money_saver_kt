@@ -10,13 +10,14 @@ import com.example.money_saver_android.domain.model.LoanDueBadgeInfo
 import com.example.money_saver_android.domain.model.LoanInstallment
 import com.example.money_saver_android.domain.model.LoanPayment
 import com.example.money_saver_android.domain.model.Saving
+import com.example.money_saver_android.domain.model.isValidLoanIsoDateString
+import com.example.money_saver_android.domain.model.isValidLoanPaymentDateTimeString
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.math.BigDecimal
-import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -57,42 +58,12 @@ sealed class PartialPaymentScheduleOption {
     ) : PartialPaymentScheduleOption()
 }
 
-private val ISO_DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
-private val ISO_DATE_TIME_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}$")
-
 fun parseLoanAmount(rawInput: String): Double? = parseAmountInput(rawInput)
 
-internal fun isValidLoanIsoDate(dateStr: String): Boolean {
-    val trimmed = dateStr.trim { it.isWhitespace() }
-    if (!ISO_DATE_REGEX.matches(trimmed)) return false
-    val parser = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply {
-        isLenient = false
-        timeZone = TimeZone.getTimeZone("UTC")
-    }
-    val pos = ParsePosition(0)
-    val parsed = parser.parse(trimmed, pos)
-    return parsed != null && pos.index == trimmed.length && pos.errorIndex == -1
-}
+internal fun isValidLoanIsoDate(dateStr: String): Boolean = isValidLoanIsoDateString(dateStr)
 
-internal fun isValidLoanPaymentDateTime(dateTimeStr: String): Boolean {
-    val trimmed = dateTimeStr.trim { it.isWhitespace() }
-    val pattern = when {
-        ISO_DATE_TIME_REGEX.matches(trimmed) -> "yyyy-MM-dd HH:mm"
-        ISO_DATE_REGEX.matches(trimmed) -> "yyyy-MM-dd"
-        else -> return false
-    }
-    return try {
-        val parser = SimpleDateFormat(pattern, Locale.ROOT).apply {
-            isLenient = false
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
-        val pos = ParsePosition(0)
-        val parsed = parser.parse(trimmed, pos)
-        parsed != null && pos.index == trimmed.length && pos.errorIndex == -1
-    } catch (_: Exception) {
-        false
-    }
-}
+internal fun isValidLoanPaymentDateTime(dateTimeStr: String): Boolean =
+    isValidLoanPaymentDateTimeString(dateTimeStr)
 
 fun calculateLoanDueBadgeInfo(
     installments: List<LoanInstallment>,
@@ -508,6 +479,9 @@ class LoanUseCase(
                 ),
                 updatedInstallments = updatedInstallments.map { it.copy(loanId = loan.id) }
             )
+            if (loan.isReactivated) {
+                loanRepository.setLoanReactivated(loanId = loan.id, isReactivated = false)
+            }
             LoanResult.Success
         }
     }

@@ -2,6 +2,54 @@ package com.example.money_saver_android.domain.model
 
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.text.ParsePosition
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+
+private val LOAN_ISO_DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+private val LOAN_ISO_DATE_TIME_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}$")
+private val WHITESPACE_COLLAPSE_REGEX = Regex("\\s+")
+
+internal fun normalizeLoanPaymentDateTime(raw: String): String =
+    raw.trim { it.isWhitespace() }.replace(WHITESPACE_COLLAPSE_REGEX, " ")
+
+internal fun isValidLoanIsoDateString(dateStr: String): Boolean {
+    val trimmed = dateStr.trim { it.isWhitespace() }
+    if (!LOAN_ISO_DATE_REGEX.matches(trimmed)) return false
+    return parseStrictUtcLoanDate(trimmed, "yyyy-MM-dd")
+}
+
+internal fun isValidLoanPaymentDateTimeString(
+    dateTimeStr: String,
+    normalizeWhitespace: Boolean = false
+): Boolean {
+    val candidate = if (normalizeWhitespace) {
+        normalizeLoanPaymentDateTime(dateTimeStr)
+    } else {
+        dateTimeStr.trim { it.isWhitespace() }
+    }
+    val pattern = when {
+        LOAN_ISO_DATE_TIME_REGEX.matches(candidate) -> "yyyy-MM-dd HH:mm"
+        LOAN_ISO_DATE_REGEX.matches(candidate) -> "yyyy-MM-dd"
+        else -> return false
+    }
+    return parseStrictUtcLoanDate(candidate, pattern)
+}
+
+private fun parseStrictUtcLoanDate(value: String, pattern: String): Boolean {
+    return try {
+        val parser = SimpleDateFormat(pattern, Locale.ROOT).apply {
+            isLenient = false
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val pos = ParsePosition(0)
+        val parsed = parser.parse(value, pos)
+        parsed != null && pos.index == value.length && pos.errorIndex == -1
+    } catch (_: Exception) {
+        false
+    }
+}
 
 data class LoanInstallment(
     val id: Long = 0,
@@ -100,16 +148,23 @@ data class Loan(
     val lastPaymentPaidAt: String?
         get() = payments
             .asSequence()
-            .filter { it.amount.isFinite() && it.amount > 0.0 && it.paidAt.trim { ch -> ch.isWhitespace() }.isNotEmpty() }
-            .maxWithOrNull(compareBy<LoanPayment> { it.paidAt.trim { ch -> ch.isWhitespace() } }.thenBy { it.id })
-            ?.paidAt
-            ?.trim { it.isWhitespace() }
+            .filter { it.amount.isFinite() && it.amount > 0.0 }
+            .mapNotNull { payment ->
+                val normalized = normalizeLoanPaymentDateTime(payment.paidAt)
+                if (isValidLoanPaymentDateTimeString(normalized)) {
+                    payment.id to normalized
+                } else {
+                    null
+                }
+            }
+            .maxWithOrNull(compareBy<Pair<Long, String>> { it.second }.thenBy { it.first })
+            ?.second
 
     val settledDateIso: String?
         get() = lastPaymentPaidAt
-            ?.split(Regex("\\s+"))
+            ?.split(WHITESPACE_COLLAPSE_REGEX)
             ?.firstOrNull()
-            ?.takeIf { it.isNotEmpty() }
+            ?.takeIf { it.isNotEmpty() && isValidLoanIsoDateString(it) }
 
     val progressFraction: Float
         get() {

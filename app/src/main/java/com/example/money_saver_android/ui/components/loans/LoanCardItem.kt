@@ -148,7 +148,7 @@ fun LoanCardItem(
                     ) {
                         Icon(
                             imageVector = Icons.Default.MoreVert,
-                            contentDescription = "Options",
+                            contentDescription = t("loans.options.options_content_desc"),
                             tint = TextSecondary
                         )
                     }

@@ -470,6 +470,7 @@
       "save_button": "Kredit speichern"
     },
     "options": {
+      "options_content_desc": "Optionen",
       "payment_history": "Zahlungsverlauf",
       "view_payment_history": "Zahlungsverlauf ansehen",
       "reactivate": "Schuld reaktivieren",

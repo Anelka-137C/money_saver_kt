@@ -470,6 +470,7 @@
       "save_button": "Guardar préstamo"
     },
     "options": {
+      "options_content_desc": "Opciones",
       "payment_history": "Histórico de pagos",
       "view_payment_history": "Ver historial de pagos",
       "reactivate": "Reactivar deuda",
