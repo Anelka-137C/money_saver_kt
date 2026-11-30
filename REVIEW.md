@@ -1,127 +1,173 @@
-# Reporte de Testing Adversarial — Pestañas de Préstamos Vigentes e Historial (Historia #19, Migración `v4 -> v5`)
+# Informe de Revisión Adversarial y Bugs Detectados
 
-- **Fecha:** 2026-11-29
-- **Alcance detectado vía Git (`git status` / `git diff`):**
-  - `Loan.kt`, `LoanUseCase.kt`, `LoansDatabase.kt`, `LoanRepository.kt`, `MainActivity.kt`
-  - `LoansViewModel.kt`, `LoansView.kt`, `LoansTabSelector.kt`, `LoansSummaryCard.kt`, `LoanCardItem.kt`, `LoanHistoryCardItem.kt`
-  - `es.json`, `en.json`, `de.json`, `pt.json`
-- **Suite adversarial generada:**
-  - `app/src/test/java/com/example/money_saver_android/adversarial/LoansHistoryTabsAdversarialTest.kt`
-- **Comandos de ejecución sugeridos (para correr localmente o en CI/CD):**
-  ```bash
-  # Ejecutar la nueva suite adversarial de pestañas e historial de préstamos
-  ./gradlew :app:testDebugUnitTest --tests "com.example.money_saver_android.adversarial.LoansHistoryTabsAdversarialTest"
+**Fecha:** 2026-11-30  
+**Alcance analizado (vía `git status` / `git diff`):**
+- Persistencia y migración de préstamos y personas (`LoansDatabase.kt` v5→v6, `LoanRepository.kt`, `Loan.kt`)
+- Backup & Restore v2 con préstamos y personas (`BackupUseCase.kt`, `MainActivity.kt`, `SettingsView.kt`)
+- Lógica de negocio de préstamos, personas y búsqueda en pendientes (`LoanUseCase.kt`, `LoansViewModel.kt`)
+- UI de préstamos y navegación inferior (`LoansView.kt`, `LoansSummaryCard.kt`, `AddLoanDialog.kt`, `LoanPersonCardItem.kt`, `LoansTabSelector.kt`, `FloatingBottomNavigationBar.kt`)
+- Configuración de aplicación (`AndroidManifest.xml`, `strings.xml`, íconos)
 
-  # Ejecutar todas las suites adversariales de préstamos
-  ./gradlew :app:testDebugUnitTest --tests "com.example.money_saver_android.adversarial.*Loan*"
-  ```
-- **Resumen consolidado:** **7 defectos expuestos con tests automatizados** + **2 observaciones adicionales de accesibilidad/layout**, además de **3 suites Property-Based** (`100–200` iteraciones deterministas), pruebas de contención concurrente (`30` corrutinas), migración completa Room `1 -> 2 -> 3 -> 4 -> 5`, estrés UI (`50` préstamos históricos, Unicode/emoji/RTL, pantalla estrecha `320dp` en alemán) y paridad i18n en los 4 idiomas (`es`, `en`, `de`, `pt`).
-- **Restricción cumplida:** Ningún archivo de código fuente/productivo fue modificado y los tests no fueron ejecutados por terminal (directiva `adversarial-review-test-android`).
+**Suite adversarial creada:** `app/src/test/java/com/example/money_saver_android/adversarial/LoansPersonsSearchAndBackupAdversarialTest.kt`  
+**Comando ejecutado:**
+```bash
+./gradlew testDebugUnitTest --tests "com.example.money_saver_android.adversarial.LoansPersonsSearchAndBackupAdversarialTest"
+```
+**Resultado observado:** `18 tests ejecutados` → **6 tests de invariantes/PBT pasaron**, **12 tests `EXPOSES_BUG` fallaron** exponiendo defectos reales en el código productivo (sin modificar código fuente).
 
 ---
 
-## Parte I — Defectos Expuestos con Tests Automatizados (7 Bugs)
+## Resumen de Bugs Encontrados
 
-### 1. Comparación lexicográfica sin normalizar ni validar ISO en `Loan.lastPaymentPaidAt` y `LoanUseCase.filterHistoryLoans`
-- **Severidad:** Alta (orden cronológico invertido y fecha corrupta en tarjeta de historial)
-- **Test que expone el fallo:** `lastPaymentPaidAt_corruptNonIsoOrWhitespacePaidAt_mustNotOverrideValidLatestIsoDate` (`LoansHistoryTabsAdversarialTest.kt`)
-- **Ubicación en código productivo:**
-  - `app/src/main/java/com/example/money_saver_android/domain/model/Loan.kt` (líneas `98–108`)
-  - `app/src/main/java/com/example/money_saver_android/domain/usecase/LoanUseCase.kt` (líneas `232–238`)
-- **Entradas utilizadas:**
-  - *Caso A:* Dos pagos el mismo día con separador whitespace distinto: `"2026-06-12 08:00"` y `"2026-06-12\t23:00"`.
-  - *Caso B:* Un pago válido `"2026-06-12 14:00"` y un registro corrupto/no-ISO `"zzz"`.
-- **Resultado obtenido:**
-  - En *Caso A*, `lastPaymentPaidAt` retorna `"2026-06-12 08:00"` porque `'\t'` (`0x09`) < `' '` (`0x20`).
-  - En *Caso B*, `lastPaymentPaidAt` y `settledDateIso` retornan `"zzz"` porque `"zzz" > "2026-06-12 14:00"`, mostrando `"zzz"` en `LoanHistoryCardItem` y fijando el préstamo corrupto al inicio de `"Historial"`.
-- **Comportamiento esperado:** Normalizar separadores internos y priorizar/validar timestamps ISO (`yyyy-MM-dd` / `yyyy-MM-dd HH:mm`) para que las `23:00` venzan a las `08:00` y los valores no-ISO nunca desplacen fechas válidas.
-- **Corrección sugerida:** Normalizar `paidAt.trim().replace(Regex("\\s+"), " ")` y filtrar/priorizar solo fechas válidas con `isValidLoanPaymentDateTime` al calcular `lastPaymentPaidAt` y `settledDateIso`.
-
----
-
-### 2. `LoanUseCase.recordLoanPayment` omite limpiar `isReactivated = false` a nivel de dominio
-- **Severidad:** Alta (violación de invariante de transición automática al saldar un préstamo)
-- **Test que expone el fallo:** `recordLoanPayment_onLoanWithStaleReactivatedFlag_mustClearFlagAndMoveToHistoryWhenSettled` (`LoansHistoryTabsAdversarialTest.kt`)
-- **Ubicación en código productivo:** `app/src/main/java/com/example/money_saver_android/domain/usecase/LoanUseCase.kt` (`recordLoanPayment`, líneas `495–510`)
-- **Entradas utilizadas:** Préstamo con `amountToReceive = 200.0`, `isReactivated = true` y saldo pendiente `$200`, saldado mediante `recordLoanPayment(..., amountInput = "200")` sobre un `LoanRepository` que delega la política de reactivación al dominio (sin limpiar `isReactivated` implícitamente dentro de `recordPayment`).
-- **Resultado obtenido:** El préstamo queda con `isSettled == true`, pero `isReactivated == true` y `isInHistory == false`, permaneciendo atrapado en `"Deudas pendientes"`.
-- **Comportamiento esperado:** Al igual que `updateLoan`, `updateLoanPayment` y `deleteLoanPayment`, `recordLoanPayment` debe invocar `if (loan.isReactivated) loanRepository.setLoanReactivated(loan.id, false)` para garantizar que todo préstamo saldado pase a `"Historial"` independientemente de la implementación de `LoanRepository`.
-- **Causa raíz:** La limpieza se agregó en `LoanDao.recordPaymentAndReplaceInstallments`, pero se omitió la llamada simétrica en `LoanUseCase.recordLoanPayment`.
+| ID | Severidad | Componente | Resumen |
+|---|---|---|---|
+| **BUG-01** | **Crítico** | `LoansDatabase.kt` (`LoanDao.replaceAllLoansAndPersons`) | Pérdida silenciosa de pagos durante restore cuando un pago con `id = 0` genera `id = 1` y un pago posterior trae `id = 1` |
+| **BUG-02A** | **Alto** | `LoansDatabase.kt` (`LoanDao.replaceAllLoansAndPersons`) | Reasignación silenciosa de deudas a otra persona cuando el backup contiene IDs de persona duplicados |
+| **BUG-02B** | **Alto** | `LoansDatabase.kt` (`LoanDao.replaceAllLoansAndPersons`) | Cambio silencioso del deudor cuando `loan.personId` no coincide con `loan.personName` |
+| **BUG-03A** | **Alto** | `Loan.kt` (`normalizeLoanPersonName`) | Caracteres invisibles Unicode de ancho cero (`\u200B`) evaden la validación de nombre vacío y permiten crear personas en blanco |
+| **BUG-03B** | **Alto** | `Loan.kt` (`normalizeLoanPersonKey`) | Falta normalización Unicode NFC/NFD: `"Mar\u00EDa"` y `"Mari\u0301a"` crean personas duplicadas visualmente idénticas |
+| **BUG-04A** | **Alto** | `LoanUseCase.kt` (`saveLoanReturningCreated`) | Préstamos personales (`savingCategory = ""`) no adquieren `loanMutex` y pueden intercalarse con `restoreBackup` o `deletePerson` |
+| **BUG-04B** | **Medio-Alto** | `LoanUseCase.kt` (`saveLoanReturningCreated`) | Retorna `createdLoan.personId = 0L` en vez del `personId` persistido al crear un préstamo para una persona nueva |
+| **BUG-05A** | **Medio-Alto** | `LoanPersonCardItem.kt` | `String.format` sin protección (`runCatching`) crashea la composición ante plantillas i18n malformadas |
+| **BUG-05B** | **Medio-Alto** | `AddLoanDialog.kt` | `String.format` sin protección (`runCatching`) en `person_create_option` crashea la composición ante plantillas i18n malformadas |
+| **BUG-06** | **Medio** | `LoanUseCase.kt` (`deletePerson` vs `buildPersonSummaries`) | `deletePerson` permite eliminar una persona a la que `buildPersonSummaries` le atribuye préstamos activos sin vincular (`personId <= 0L`) |
+| **BUG-07** | **Medio** | `BackupUseCase.kt` (`parseLoansArray`) | Acepta fechas de calendario inválidas (`dueDate = "2026-02-31"`, `paidAt = "not-a-timestamp"`) y cuotas con `paymentAmount > expectedAmount` |
+| **BUG-08** | **Medio** | `LoansView.kt` / `MainActivity.kt` | Se pierde `isPendingSearchVisible` y `pendingSearchQuery` al recrearse el `ViewModel`/Activity (ej. rotación), mientras la pestaña sí se conserva |
 
 ---
 
-### 3. Bloqueo global `isSaving` en `LoansViewModel.reactivateLoan` descarta silenciosamente reactivaciones rápidas de préstamos distintos
-- **Severidad:** Media-Alta (pérdida silenciosa de interacción del usuario)
-- **Test que expone el fallo:** `loansViewModel_reactivateTwoDistinctLoansRapidly_mustNotSilentlyDropSecondLoan` (`LoansHistoryTabsAdversarialTest.kt`)
-- **Ubicación en código productivo:** `app/src/main/java/com/example/money_saver_android/viewmodel/LoansViewModel.kt` (`reactivateLoan`, líneas `222–253`)
-- **Entradas utilizadas:** Dos préstamos históricos distintos (`Préstamo A` y `Préstamo B`); se invoca `reactivateLoan(loanA)` (suspendido en I/O) e inmediatamente `reactivateLoan(loanB)`.
-- **Resultado obtenido:** `activeLoans.size == 1`; la reactivación de `Préstamo B` es descartada silenciosamente sin error ni encolamiento porque `if (isSaving) return` bloquea globalmente toda acción mientras `loanA` sigue en vuelo.
-- **Comportamiento esperado:** Dedup/idempotencia por `loan.id` (evitar doble reactivación del *mismo* préstamo) sin descartar silenciosamente acciones sobre préstamos distintos (o serializar en cola / bloquear solo el `loanId` en curso).
+## Detalle de Bugs
+
+### BUG-01 [Crítico] — Pérdida silenciosa de pagos en `LoanDao.replaceAllLoansAndPersons`
+- **Archivo:** `app/src/main/java/com/example/money_saver_android/data/local/LoansDatabase.kt` (líneas 294–309)
+- **Test que lo expone:** `adversarial_EXPOSES_BUG_replaceAllLoansAndPersons_autoGeneratedPaymentIdOverwrittenByLaterExplicitId`
+- **Entradas:**
+  - `persons = [LoanPerson(1, "María"), LoanPerson(2, "Carlos")]`
+  - `loans`:
+    - Préstamo 10 (María): `LoanPayment(id = 0L, amount = 100.0, paidAt = "2026-11-20 10:00")`
+    - Préstamo 20 (Carlos): `LoanPayment(id = 1L, amount = 200.0, paidAt = "2026-11-21 10:00")`
+- **Resultado obtenido:** El pago de María (`100.0`) desaparece por completo (`mariaLoan.payments.size == 0`, `AssertionError: expected:<1> but was:<0>`).
+- **Comportamiento esperado:** Ambos pagos deben persistirse sin colisión (`1` pago de `100.0` en María y `1` pago de `200.0` en Carlos).
+- **Causa raíz:** `insertPayments(mappedPayments)` usa `@Insert(onConflict = OnConflictStrategy.REPLACE)` en lote y nunca agrega a `usedPaymentIds` los IDs autogenerados por SQLite (a diferencia de `persons`, `loans` e `installments`, que sí registran el ID retornado). Al autogenerarse `id = 1L` para el pago de María, el pago de Carlos con `id = 1L` pasa `usedPaymentIds.add(1L)` y sobrescribe la fila `id = 1L` de María.
 
 ---
 
-### 4. Pérdida de la pestaña activa `"Historial"` ante recreación del `ViewModel` / muerte de proceso
-- **Severidad:** Media-Alta (ciclo de vida de Android / pérdida de estado de navegación)
-- **Test que expone el fallo:** `compose_loansView_processDeathRecreation_mustPreserveSelectedHistoryTab` (`LoansHistoryTabsAdversarialTest.kt`)
-- **Ubicación en código productivo:**
-  - `app/src/main/java/com/example/money_saver_android/viewmodel/LoansViewModel.kt` (línea `68`, `LoansUiState.selectedTab`)
-  - `app/src/main/java/com/example/money_saver_android/ui/LoansView.kt` (líneas `132–135`)
-- **Entradas utilizadas:** Usuario navega a `"Historial"` (`tab_loans_history`), luego se simula recreación de `LoansViewModel` tras muerte de proceso.
-- **Resultado obtenido:** `selectedTab` se reinicia a `LoansTab.PENDING` y desaparece `text_loans_history_section_title`.
-- **Comportamiento esperado:** Conservar `selectedTab` mediante `SavedStateHandle` en `LoansViewModel` (o sincronizar con `rememberSaveable` en `LoansView`).
+### BUG-02A [Alto] — Reasignación silenciosa de préstamos ante IDs de persona duplicados en restore
+- **Archivo:** `app/src/main/java/com/example/money_saver_android/data/local/LoansDatabase.kt` (líneas 234–267)
+- **Test que lo expone:** `adversarial_EXPOSES_BUG_replaceAllLoansAndPersons_duplicatePersonIdsSilentlyReassignLoansToWrongPerson`
+- **Entradas:**
+  - `persons = [LoanPerson(id = 1L, name = "María"), LoanPerson(id = 1L, name = "Carlos")]`
+  - `loans = [Loan(id = 10L, personId = 1L, personName = "María", amountLent = 400.0, amountToReceive = 400.0)]`
+- **Resultado obtenido:** El préstamo 10 termina asignado a `"Carlos"` (`ComparisonFailure: expected:<[María]> but was:<[Carlos]>`).
+- **Comportamiento esperado:** El préstamo cuyo `personName` es `"María"` debe permanecer asociado a `"María"`.
+- **Causa raíz:** Al insertar `"Carlos"` con `person.id = 1L` duplicado, `personIdByOldId[1L]` se sobrescribe con el nuevo ID de Carlos (`2L`). Luego el préstamo de María busca `personIdByOldId[1L]` antes que el nombre normalizado y se vincula erróneamente a Carlos.
 
 ---
 
-### 5. `rebalanceEditDraftInstallments` sobre préstamo reactivado con cuota pasada marca el saldo recién agregado como vencido de inmediato
-- **Severidad:** Media (UX / estado financiero engañoso en calendario)
-- **Test que expone el fallo:** `loansViewModel_editReactivatedLoanRaisingAmountWithPastPaidInstallment_mustNotMarkNewBalanceImmediatelyOverdue` (`LoansHistoryTabsAdversarialTest.kt`)
-- **Ubicación en código productivo:** `app/src/main/java/com/example/money_saver_android/viewmodel/LoansViewModel.kt` (`rebalanceEditDraftInstallments`, líneas `1084–1088`)
-- **Entradas utilizadas:** Préstamo completado con cuota ya pagada de `$300` vencida el `"2026-10-01"`; el usuario lo reactiva el `"2026-11-29"`, abre `"Editar deuda"`, incrementa `amountToReceive` de `"300"` a `"450"` y guarda.
-- **Resultado obtenido:** El delta de `+$150` se añade a la cuota histórica con fecha `"2026-10-01"`, provocando que `calculateLoanDueBadgeInfo(..., "2026-11-29")?.isOverdue == true` muestre el nuevo saldo inmediatamente en rojo como vencido.
-- **Comportamiento esperado:** No reutilizar una cuota ya pagada con fecha pasada para absorber deuda nueva (o dejar el nuevo saldo sin fecha vencida retroactiva / solicitar o asignar nueva cuota futura).
+### BUG-02B [Alto] — Renombre silencioso del deudor cuando `loan.personId` contradice `loan.personName`
+- **Archivo:** `app/src/main/java/com/example/money_saver_android/data/local/LoansDatabase.kt` (líneas 253–267)
+- **Test que lo expone:** `adversarial_EXPOSES_BUG_replaceAllLoansAndPersons_mismatchedPersonIdAndNameSilentlyRenamesDebtor`
+- **Entradas:**
+  - `persons = [LoanPerson(id = 1L, name = "María")]`
+  - `loans = [Loan(id = 10L, personId = 1L, personName = "Carlos", amountLent = 250.0, amountToReceive = 250.0)]`
+- **Resultado obtenido:** El préstamo restaurado cambia de deudor a `"María"` (`ComparisonFailure: expected:<[Carlos]> but was:<[María]>`).
+- **Comportamiento esperado:** Validar que el `personId` coincida con `normalizeLoanPersonKey(bundle.personName)` (igual que hace `resolveOrCreatePersonId`) o resolver/crear `"Carlos"` por nombre.
+- **Causa raíz:** `replaceAllLoansAndPersons` prioriza `personIdByOldId[bundle.loan.personId]` sin verificar que el nombre de esa persona coincida con `bundle.personName`.
 
 ---
 
-### 6. `LoanHistoryCardItem` formatea `loan.amountLent` sin sanitizar (`NaN` / `Infinity` / negativo)
-- **Severidad:** Media (inconsistencia visual entre tarjeta y resumen superior)
-- **Test que expone el fallo:** `compose_loanHistoryCardItem_corruptNaNOrNegativeAmountLent_mustNotRenderNaNOrNegative` (`LoansHistoryTabsAdversarialTest.kt`)
-- **Ubicación en código productivo:** `app/src/main/java/com/example/money_saver_android/ui/components/loans/LoanHistoryCardItem.kt` (líneas `64–65`)
-- **Entradas utilizadas:** `Loan(id = 77L, amountLent = Double.NaN, amountToReceive = 100.0, payments = [100.0])`.
-- **Resultado obtenido:** `CurrencyFormatter.format(Double.NaN, usd)` renderiza `"$ NaN • Pagado: $ 100.00"` en la tarjeta, mientras `LoansSummaryCard` calcula `$ 0.00` porque `sumLoanMetric` sí filtra `isFinite() && > 0.0`.
-- **Comportamiento esperado:** Sanitizar `val safeAmountLent = if (loan.amountLent.isFinite() && loan.amountLent > 0.0) loan.amountLent else 0.0` (análogo a `safePaymentAmount` en `LoanPaymentHistorySheet.kt`).
+### BUG-03A [Alto] — Caracteres invisibles Unicode (`\u200B`) evaden la validación de nombre vacío
+- **Archivo:** `app/src/main/java/com/example/money_saver_android/domain/model/Loan.kt` (líneas 20–37)
+- **Test que lo expone:** `adversarial_EXPOSES_BUG_unicodeNonBreakingAndZeroWidthSpaces_createInvisibleBlankPersonsAndBreakSearch`
+- **Entradas:** `LoanUseCase.addPerson("\u200B")` (Zero-Width Space)
+- **Resultado obtenido:** `addPerson("\u200B")` retorna `LoanResult.Success` y guarda una persona con nombre invisible (`AssertionError: Zero-width space only name '\u200B' must be rejected as blank`). *(Nota: `\u00A0` sí es filtrado por `Char.isWhitespace()` en Kotlin, pero `\u200B`, `\uFEFF` y otros caracteres de formato Unicode `Cf` no lo son).*
+- **Comportamiento esperado:** Rechazar nombres compuestos únicamente por caracteres invisibles o de formato (`Character.FORMAT` / `\p{Cf}`) retornando `LoanResult.Error`.
+- **Causa raíz:** `normalizeLoanPersonName` únicamente recorta/colapsa caracteres donde `Char.isWhitespace()` es verdadero, dejando pasar caracteres de control/formato de ancho cero.
 
 ---
 
-### 7. `LoansView` comparte un único `rememberScrollState()` entre `"Deudas pendientes"` e `"Historial"`
-- **Severidad:** Media (fuga de posición de scroll entre pestañas y composición eager en listas largas)
-- **Test que expone el fallo:** `compose_loansView_tabSwitchMustNotLeakScrollOffsetBetweenPendingAndHistory` (`LoansHistoryTabsAdversarialTest.kt`)
-- **Ubicación en código productivo:** `app/src/main/java/com/example/money_saver_android/ui/LoansView.kt` (líneas `233–240`)
-- **Entradas utilizadas:** 25 préstamos vigentes y 25 préstamos en historial; el usuario hace scroll profundo hacia abajo en `"Deudas pendientes"` y luego cambia a `"Historial"`.
-- **Resultado obtenido:** El `Column` reutiliza la misma instancia de `rememberScrollState()`, por lo que `"Historial"` abre desplazado hacia abajo y el préstamo más reciente en el tope (`historyLoans.first()`) no es visible.
-- **Comportamiento esperado:** Mantener `ScrollState` (o `LazyListState` con `LazyColumn`) independiente por pestaña (`pendingScrollState` / `historyScrollState`) para que el scroll de una pestaña no afecte a la otra.
+### BUG-03B [Alto] — Duplicados visualmente idénticos por falta de normalización Unicode NFC/NFD
+- **Archivo:** `app/src/main/java/com/example/money_saver_android/domain/model/Loan.kt` (líneas 42–43)
+- **Test que lo expone:** `adversarial_EXPOSES_BUG_unicodeNfcVsNfdAccents_bypassDuplicatePersonUniqueness`
+- **Entradas:** `addPerson("Mar\u00EDa")` (NFC) seguido de `addPerson("Mari\u0301a")` (NFD)
+- **Resultado obtenido:** Ambos retornan `LoanResult.Success` y se persisten **2 personas** visualmente idénticas `"María"` en `loan_persons` (`AssertionError: Canonically equivalent NFD 'Mari\u0301a' must be rejected as duplicate of NFC 'Mar\u00EDa'`).
+- **Comportamiento esperado:** La segunda inserción debe ser rechazada con `LoanResult.Error` y mantenerse una sola persona.
+- **Causa raíz:** `normalizeLoanPersonKey` hace `normalizeLoanPersonName(raw).lowercase(Locale.ROOT)` sin aplicar `Normalizer.normalize(..., Normalizer.Form.NFC)` (o NFD), generando dos claves distintas para la misma cadena canónica.
 
 ---
 
-## Parte II — Observaciones Adicionales de Accesibilidad y Layout (Sin Test Fallido Bloqueante)
-
-1. **`contentDescription = "Options"` hardcodeado en inglés** en `LoanHistoryCardItem.kt` (línea `133`): debería utilizar una clave i18n traducida en los 4 idiomas (`es`, `en`, `de`, `pt`) para soporte correcto de TalkBack.
-2. **Montos sin `maxLines = 1` / `TextOverflow.Ellipsis` en `LoansSummaryCard.kt` (líneas `137–143` y `164–170`)**: con cifras muy grandes (`$ 9,999,999.99`) en pantallas estrechas (`320dp`), los montos en `22.sp`/`20.sp` pueden partirse en dos líneas de forma asimétrica respecto al separador vertical.
+### BUG-04A [Alto] — Condición de carrera: préstamos personales omiten `loanMutex`
+- **Archivo:** `app/src/main/java/com/example/money_saver_android/domain/usecase/LoanUseCase.kt` (líneas 442–454)
+- **Test que lo expone:** `adversarial_EXPOSES_BUG_saveLoanPersonal_bypassesLoanMutexAndCanInterleaveWithRestoreOrDelete`
+- **Entradas:** Ejecución concurrente de `saveLoan(personNameInput = "María", amountLentInput = "100", amountToReceiveInput = "100", savingCategoryInput = "")` mientras otra corrutina (ej. `BackupUseCase.restoreBackup` o `deletePerson`) mantiene bloqueado `loanMutex`.
+- **Resultado obtenido:** `saveLoan` ejecuta `loanRepository.insertLoan(...)` y completa mientras `loanMutex.isLocked == true` (`AssertionError: Personal saveLoan MUST wait for shared loanMutex instead of interleaving while mutex is held`).
+- **Comportamiento esperado:** Toda escritura de préstamos (incluidos préstamos personales sin categoría de ahorro) debe adquirir `loanMutex` para serializarse respecto a `deletePerson`, `addPerson` y `BackupUseCase.restoreBackup`/`buildBackupJson`.
+- **Causa raíz:** El bloque `if (trimmedSavingCategory.isEmpty())` realiza `loanRepository.insertLoan(draftLoan)` fuera de `loanMutex.withLock`.
 
 ---
 
-## Parte III — Cobertura de Propiedades e Invariantes Verificadas en la Suite
+### BUG-04B [Medio-Alto] — `saveLoanReturningCreated` retorna `personId = 0L` desactualizado
+- **Archivo:** `app/src/main/java/com/example/money_saver_android/domain/usecase/LoanUseCase.kt` (líneas 452–453 y 494–495)
+- **Test que lo expone:** `adversarial_EXPOSES_BUG_saveLoanReturningCreated_returnsZeroPersonIdForNewlyCreatedPerson`
+- **Entradas:** `saveLoanReturningCreated(personNameInput = "Sofía Méndez", amountLentInput = "300", amountToReceiveInput = "350")` (con `personId = 0L` por defecto) sobre `RoomLoanRepository`.
+- **Resultado obtenido:** `persisted.personId == 1L`, pero `createdLoan?.personId == 0L` (`AssertionError: expected:<1> but was:<0>`).
+- **Comportamiento esperado:** El `Loan` retornado debe reflejar el `personId` real (`1L`) asignado en `loan_persons`.
+- **Causa raíz:** `saveLoanReturningCreated` devuelve `draftLoan.copy(id = newId)` sin consultar ni propagar el `personId` resuelto/creado por `LoanDao.insertLoanWithPersonAndInstallments`.
 
-| Categoría | Test en `LoansHistoryTabsAdversarialTest.kt` | Invariante / Edge Case Evaluado |
-|---|---|---|
-| Property-Based (200 iter.) | `property_partitionAndTabMetrics_strictConservationAndAdditivity` | Partición disjunta exacta (`active ∪ history == all`), `receivable(history) == 0.0`, aditividad exacta de `paid` en `BigDecimal`, inmunidad ante `NaN`/`Infinity`/negativos. |
-| Property-Based (150 iter.) | `property_filterHistoryLoans_strictDescendingChronologicalOrderAndTieBreaking` | Ordenamiento monótono descendente por último pago válido y desempate determinista por `id` descendente. |
-| Property-Based (100 iter.) | `property_reactivateLoan_neverAltersPaymentsInstallmentsOrNetSavings` | Reactivación preserva bit a bit `payments`, `installments` y `calculateCategoryAvailableSavings` en todas las categorías. |
-| Frontera Numérica / Fechas | `lastPaymentPaidAt_zeroNegativeOrNaNPayments_mustNotForgeSettlementDate` | Pagos `0.0`, negativos o `NaN` con fecha futura no alteran `settledDateIso`. |
-| Frontera Numérica | `calculateTotalLent_hugeFiniteLoansExceedingDoubleMax_capsAtDoubleMaxNotZeroOrInfinity` | Desbordamiento sobre `Double.MAX_VALUE` acota en `Double.MAX_VALUE` sin colapsar a `0.0` ni `Infinity`. |
-| Idempotencia / Fronteras | `reactivateLoan_rejectsInvalidOrActiveLoans_andIsIdempotentOnAlreadyReactivated` | IDs `0L`, `-1L`, `Long.MAX_VALUE`, préstamos activos rechazados y doble reactivación idempotente. |
-| Concurrencia (30 corrutinas) | `reactivateLoan_concurrentRaceWithUpdateAndPaymentEdit_preservesConsistentState` | Serialización con `loanMutex` ante carreras entre `reactivateLoan`, `updateLoan` y `updateLoanPayment`. |
-| Room Migración `1→5` | `room_migration1To5_sqlInjectionUnicodeAndAtomicReactivationReset` | Preservación de SQL injection/Unicode, default `isReactivated = false`, limpieza atómica en transacciones de pago incluso ante valor SQLite `2`. |
-| ViewModel Resiliencia | `loansViewModel_reactivateLoan_tripleTapIdempotencyAndStorageErrorRecovery` | Triple-tap idempotente, superficie de `errorMessage` ante fallo SQLite y recuperación de `isSaving`. |
-| Estrés UI / Menú estricto | `compose_loansView_stress50HistoryLoansUnicodeZeroDecimalCurrencyAndStrictTwoOptionMenu` | 50 préstamos históricos, nombres 300 chars + emojis/RTL, `JPY`, exactamente 2 opciones en menú de 3 puntos. |
-| Layout Estrecho + `de` | `compose_loansView_narrow320dpGermanLocaleLargeAmounts_rendersCleanly` | Renderizado en `320dp` con idioma alemán y cifras altas (`9,999,999.99`). |
-| Paridad i18n (4 idiomas) | `i18n_story19Keys_completeNonBlankAndSpecCompliantAcrossAllFourLanguages` | Todas las claves nuevas + `loans.empty.message` presentes, no vacías y acordes al spec en `es`, `en`, `de`, `pt`. |
+---
+
+### BUG-05A y BUG-05B [Medio-Alto] — Crash no controlado (`UnknownFormatConversionException`) en `LoanPersonCardItem` y `AddLoanDialog`
+- **Archivos:**
+  - `app/src/main/java/com/example/money_saver_android/ui/components/loans/LoanPersonCardItem.kt` (líneas 74–80)
+  - `app/src/main/java/com/example/money_saver_android/ui/components/loans/AddLoanDialog.kt` (línea 514)
+- **Tests que los exponen:**
+  - `adversarial_EXPOSES_BUG_loanPersonCardItem_malformedI18nTemplate_crashesWithIllegalFormatException`
+  - `adversarial_EXPOSES_BUG_addLoanDialog_malformedPersonCreateTemplate_crashesWithIllegalFormatException`
+- **Entradas:** Plantilla de traducción corrupta (`"Corrupt %99$z %d"` / `"Crear %99$z"`).
+- **Resultado obtenido:** Excepción fatal no capturada `java.util.UnknownFormatConversionException: Conversion = 'z'` durante la composición de Compose.
+- **Comportamiento esperado:** Capturar errores de formato con `runCatching { String.format(...) }.getOrDefault(...)` con un fallback seguro, consistente con `LoanCardItem.kt:233` y `SettingsView.kt:143`.
+
+---
+
+### BUG-06 [Medio] — Inconsistencia entre `buildPersonSummaries` y `deletePerson` para préstamos sin `personId`
+- **Archivo:** `app/src/main/java/com/example/money_saver_android/domain/usecase/LoanUseCase.kt` (líneas 226–229 vs 312–326)
+- **Test que lo expone:** `adversarial_EXPOSES_BUG_deletePerson_allowsDeletingPersonWithUnlinkedLoansShownInSummary`
+- **Entradas:** `LoanPerson(id = 1L, name = "María Castillo")` y un préstamo sin vincular `Loan(id = 99L, personId = 0L, personName = "María Castillo", amountLent = 500.0, amountToReceive = 550.0)`.
+- **Resultado obtenido:** `buildPersonSummaries` reporta `totalLoansCount == 1`, pero `deletePerson(1L)` retorna `LoanResult.Success` y elimina la persona (`AssertionError: deletePerson must NOT delete a person whose summary reports totalLoansCount == 1`).
+- **Comportamiento esperado:** Si un préstamo sin `personId` coincide con la persona por clave normalizada (igual que en `buildPersonSummaries`), `deletePerson` debe bloquear la eliminación.
+
+---
+
+### BUG-07 [Medio] — `BackupUseCase.parseBackupJson` acepta fechas de préstamo inválidas y cuotas sobrepagadas
+- **Archivo:** `app/src/main/java/com/example/money_saver_android/domain/usecase/BackupUseCase.kt` (líneas 393–435)
+- **Test que lo expone:** `adversarial_EXPOSES_BUG_parseBackupJson_acceptsInvalidLoanDatesAndPaymentAmountExceedingExpected`
+- **Entradas:**
+  - Cuota con `dueDate = "2026-02-31"` (fecha inexistente)
+  - Pago con `paidAt = "not-a-timestamp"`
+  - Cuota con `expectedAmount = 100.0` y `paymentAmount = 9999.0`
+- **Resultado obtenido:** `parseBackupJson` retorna `RestoreParseResult.Valid` para los tres casos (`AssertionError: Backup with invalid calendar dueDate '2026-02-31' must be rejected as Invalid`).
+- **Comportamiento esperado:** Rechazar con `RestoreParseResult.Invalid` fechas que fallen `isValidLoanIsoDateString` / `isValidLoanPaymentDateTimeString` y cuotas con `paymentAmount > expectedAmount`.
+- **Causa raíz:** `parseLoansArray` únicamente valida `requireNonBlankString` para `dueDate`/`paidAt` y `paymentAmount >= 0.0` sin verificar formato de fecha ni cota superior contra `expectedAmount`.
+
+---
+
+### BUG-08 [Medio] — Pérdida del estado de búsqueda en `LoansView` ante recreación de Activity/ViewModel
+- **Archivos:**
+  - `app/src/main/java/com/example/money_saver_android/ui/LoansView.kt` (líneas 95–108)
+  - `app/src/main/java/com/example/money_saver_android/MainActivity.kt` (líneas 285–287)
+- **Test que lo expone:** `adversarial_EXPOSES_BUG_loansView_searchStateLostAcrossViewModelRecreationWhileTabPersists`
+- **Entradas:** Abrir búsqueda en *Deudas pendientes*, escribir `"maria"` (`1 préstamo`), y simular recreación de `LoansViewModel` (como ocurre en rotación de pantalla porque `MainActivity` instancia `loansViewModel` con `by lazy` en vez de `ViewModelProvider`).
+- **Resultado obtenido:** La caja `input_loans_pending_search` desaparece (`AssertionError: Assert failed: The component is not displayed!`) y se borra el filtro activo, aunque `savedTabName` sí se restauró vía `rememberSaveable`.
+- **Comportamiento esperado:** Preservar `isPendingSearchVisible`, `pendingSearchQuery` (y `historySearchQuery`) ante cambios de configuración mediante `rememberSaveable` o `ViewModelProvider` + `SavedStateHandle`.
+
+---
+
+## Invariantes y Propiedades Verificadas (PASS)
+
+Los siguientes 6 tests adversariales y basados en propiedades pasaron sin fallos:
+1. `pbt_normalizeAndSearch_idempotencyAndAccentInsensitivityInvariants` (200 iteraciones con semilla determinista)
+2. `pbt_pendingSearchAndTotals_filteringInvariantsAndCloseRestoration` (50 iteraciones: subconjunto, totales exactos y restauración al cerrar)
+3. `pbt_backupV2LoansAndPersons_roundTripThroughRealRoomLoansDatabase` (25 iteraciones con Room real, cuotas, pagos, `isReactivated` y payloads SQLi)
+4. `adversarial_migration5To6_withForeignKeysAndDuplicateOrBlankNames_preservesAllData` (migración v5→v6 con `PRAGMA foreign_keys = ON`, nombres duplicados y blancos)
+5. `adversarial_manifestAndResources_disablesAutoBackupAndSetsAppNameMoneySaver` (`android:allowBackup="false"` y `app_name = "Money Saver"`)
+6. `adversarial_floatingBottomNav_tabOrderAndLockedPeriodInvariants` (orden Contabilidad → Préstamos → Período → Configuración y bloqueo de período)

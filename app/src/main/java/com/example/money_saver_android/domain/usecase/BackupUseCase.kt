@@ -11,6 +11,7 @@ import com.example.money_saver_android.data.repository.ExpenseRepository
 import com.example.money_saver_android.data.repository.FinancialPeriodRepository
 import com.example.money_saver_android.data.repository.IncomeRepository
 import com.example.money_saver_android.data.repository.LanguagePreferenceRepository
+import com.example.money_saver_android.data.repository.LoanRepository
 import com.example.money_saver_android.data.repository.SavingsRepository
 import com.example.money_saver_android.data.repository.SharedPrefsLanguageRepository
 import com.example.money_saver_android.domain.model.Budget
@@ -18,7 +19,12 @@ import com.example.money_saver_android.domain.model.Expense
 import com.example.money_saver_android.domain.model.ExpenseFundingSource
 import com.example.money_saver_android.domain.model.FinancialPeriod
 import com.example.money_saver_android.domain.model.Income
+import com.example.money_saver_android.domain.model.Loan
+import com.example.money_saver_android.domain.model.LoanInstallment
+import com.example.money_saver_android.domain.model.LoanPayment
+import com.example.money_saver_android.domain.model.LoanPerson
 import com.example.money_saver_android.domain.model.Saving
+import com.example.money_saver_android.domain.model.normalizeLoanPersonName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.firstOrNull
@@ -27,6 +33,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.math.BigDecimal
 
 sealed class BackupResult {
     data class Success(val timestampMillis: Long) : BackupResult()
@@ -46,7 +53,9 @@ data class BackupSnapshot(
     val incomeCategories: List<Category>,
     val budgetCategories: List<Category>,
     val expenseCategories: List<Category>,
-    val savingCategories: List<Category>
+    val savingCategories: List<Category>,
+    val loanPersons: List<LoanPerson> = emptyList(),
+    val loans: List<Loan> = emptyList()
 )
 
 sealed class RestoreParseResult {
@@ -75,11 +84,12 @@ class BackupUseCase(
     private val currencyPreferenceRepository: CurrencyPreferenceRepository,
     private val backupPreferenceRepository: BackupPreferenceRepository,
     private val allocationMutex: Mutex = FinancialAllocationLock.mutex,
-    private val nowProvider: () -> Long = { System.currentTimeMillis() }
+    private val nowProvider: () -> Long = { System.currentTimeMillis() },
+    private val loanRepository: LoanRepository? = null
 ) {
     companion object {
         const val BACKUP_FILE_NAME = "money_saver_backup"
-        const val SCHEMA_VERSION = 1
+        const val SCHEMA_VERSION = 2
         private val SUPPORTED_CURRENCIES: Set<String> = defaultCurrencies.map { it.code }.toSet()
     }
 
@@ -194,6 +204,17 @@ class BackupUseCase(
             val expenseCategories = parseCategoriesArray(categoriesObj.getJSONArray("expenses"))
             val savingCategories = parseCategoriesArray(categoriesObj.getJSONArray("savings"))
 
+            val loanPersons = if (root.has("loanPersons") && !root.isNull("loanPersons")) {
+                parseLoanPersonsArray(root.getJSONArray("loanPersons"))
+            } else {
+                emptyList()
+            }
+            val loans = if (root.has("loans") && !root.isNull("loans")) {
+                parseLoansArray(root.getJSONArray("loans"))
+            } else {
+                emptyList()
+            }
+
             RestoreParseResult.Valid(
                 BackupSnapshot(
                     schemaVersion = schemaVersion,
@@ -208,7 +229,9 @@ class BackupUseCase(
                     incomeCategories = incomeCategories,
                     budgetCategories = budgetCategories,
                     expenseCategories = expenseCategories,
-                    savingCategories = savingCategories
+                    savingCategories = savingCategories,
+                    loanPersons = loanPersons,
+                    loans = loans
                 )
             )
         } catch (e: Exception) {
@@ -246,6 +269,8 @@ class BackupUseCase(
                         savingsRepository.getSavingsByPeriod(periodId).firstOrNull().orEmpty()
                     }.distinctBy { it.id }
                 }
+                val prevLoanPersons = loanRepository?.getAllPersons()?.firstOrNull().orEmpty()
+                val prevLoans = loanRepository?.getAllLoans()?.firstOrNull().orEmpty()
                 val prevLanguage = languagePreferenceRepository.getLanguage()
                 val prevCurrency = currencyPreferenceRepository.getCurrency()
 
@@ -277,6 +302,13 @@ class BackupUseCase(
 
                     rollbackSteps.add { savingsRepository.replaceAllSavings(prevSavings) }
                     savingsRepository.replaceAllSavings(snapshot.savings)
+
+                    if (loanRepository != null) {
+                        rollbackSteps.add {
+                            loanRepository.replaceAllLoansAndPersons(prevLoanPersons, prevLoans)
+                        }
+                        loanRepository.replaceAllLoansAndPersons(snapshot.loanPersons, snapshot.loans)
+                    }
 
                     if (snapshot.language in SharedPrefsLanguageRepository.SUPPORTED_LANGUAGES) {
                         rollbackSteps.add { languagePreferenceRepository.saveLanguage(prevLanguage) }
@@ -328,6 +360,96 @@ class BackupUseCase(
         }
     }
 
+    private fun parseLoanPersonsArray(array: JSONArray): List<LoanPerson> {
+        return (0 until array.length()).map { idx ->
+            val obj = array.getJSONObject(idx)
+            val cleanName = normalizeLoanPersonName(obj.requireNonBlankString("name"))
+            require(cleanName.isNotEmpty()) { "Blank loan person name" }
+            LoanPerson(
+                id = obj.optLong("id", 0L),
+                name = cleanName
+            )
+        }
+    }
+
+    private fun parseLoansArray(array: JSONArray): List<Loan> {
+        return (0 until array.length()).map { idx ->
+            val obj = array.getJSONObject(idx)
+            val loanId = obj.optLong("id", 0L)
+            val personName = normalizeLoanPersonName(obj.requireNonBlankString("personName"))
+            require(personName.isNotEmpty()) { "Blank loan personName" }
+            val amountLent = obj.requirePositiveAmount("amountLent")
+            val amountToReceive = obj.requirePositiveAmount("amountToReceive")
+            require(BigDecimal.valueOf(amountToReceive) >= BigDecimal.valueOf(amountLent)) {
+                "Invalid loan amountToReceive ($amountToReceive) < amountLent ($amountLent)"
+            }
+            val installmentsArray = if (obj.has("installments") && !obj.isNull("installments")) {
+                obj.getJSONArray("installments")
+            } else {
+                null
+            }
+            val installments = if (installmentsArray != null) {
+                (0 until installmentsArray.length()).map { iIdx ->
+                    val iObj = installmentsArray.getJSONObject(iIdx)
+                    val paymentAmount = if (iObj.has("paymentAmount") && !iObj.isNull("paymentAmount")) {
+                        iObj.getDouble("paymentAmount")
+                    } else {
+                        0.0
+                    }
+                    require(paymentAmount.isFinite() && paymentAmount >= 0.0) {
+                        "Invalid installment paymentAmount: $paymentAmount"
+                    }
+                    LoanInstallment(
+                        id = iObj.optLong("id", 0L),
+                        loanId = iObj.optLong("loanId", loanId),
+                        dueDate = iObj.requireNonBlankString("dueDate"),
+                        expectedAmount = iObj.requirePositiveAmount("expectedAmount"),
+                        paymentAmount = paymentAmount
+                    )
+                }
+            } else {
+                emptyList()
+            }
+            val paymentsArray = if (obj.has("payments") && !obj.isNull("payments")) {
+                obj.getJSONArray("payments")
+            } else {
+                null
+            }
+            val payments = if (paymentsArray != null) {
+                (0 until paymentsArray.length()).map { pIdx ->
+                    val pObj = paymentsArray.getJSONObject(pIdx)
+                    val installmentId = if (pObj.has("installmentId") && !pObj.isNull("installmentId")) {
+                        pObj.getLong("installmentId")
+                    } else {
+                        null
+                    }
+                    LoanPayment(
+                        id = pObj.optLong("id", 0L),
+                        loanId = pObj.optLong("loanId", loanId),
+                        amount = pObj.requirePositiveAmount("amount"),
+                        paidAt = pObj.requireNonBlankString("paidAt"),
+                        savingCategory = pObj.optStringOrEmpty("savingCategory", ""),
+                        installmentId = installmentId
+                    )
+                }
+            } else {
+                emptyList()
+            }
+            Loan(
+                id = loanId,
+                personName = personName,
+                amountLent = amountLent,
+                amountToReceive = amountToReceive,
+                note = obj.optStringOrEmpty("note", ""),
+                savingCategory = obj.optStringOrEmpty("savingCategory", ""),
+                installments = installments,
+                payments = payments,
+                isReactivated = obj.optBoolean("isReactivated", false),
+                personId = obj.optLong("personId", 0L)
+            )
+        }
+    }
+
     private fun JSONObject.optStringOrEmpty(key: String, fallback: String = ""): String {
         if (isNull(key)) return fallback
         return optString(key, fallback)
@@ -364,6 +486,8 @@ class BackupUseCase(
                 savingsRepository.getSavingsByPeriod(periodId).firstOrNull().orEmpty()
             }.distinctBy { it.id }
         }
+        val loanPersons = loanRepository?.getAllPersons()?.firstOrNull().orEmpty()
+        val loans = loanRepository?.getAllLoans()?.firstOrNull().orEmpty()
 
         val root = JSONObject().apply {
             put("schemaVersion", SCHEMA_VERSION)
@@ -442,6 +566,51 @@ class BackupUseCase(
                 put("budget", categoriesToJsonArray(budgetRepository.getAllCategories().firstOrNull().orEmpty()))
                 put("expenses", categoriesToJsonArray(expenseCategoryRepository.getAllCategories().firstOrNull().orEmpty()))
                 put("savings", categoriesToJsonArray(savingsRepository.getAllCategories().firstOrNull().orEmpty()))
+            })
+            put("loanPersons", JSONArray().apply {
+                loanPersons.forEach { person ->
+                    put(JSONObject().apply {
+                        put("id", person.id)
+                        put("name", person.name)
+                    })
+                }
+            })
+            put("loans", JSONArray().apply {
+                loans.forEach { loan ->
+                    put(JSONObject().apply {
+                        put("id", loan.id)
+                        put("personId", loan.personId)
+                        put("personName", loan.personName)
+                        put("amountLent", loan.amountLent)
+                        put("amountToReceive", loan.amountToReceive)
+                        put("note", loan.note)
+                        put("savingCategory", loan.savingCategory)
+                        put("isReactivated", loan.isReactivated)
+                        put("installments", JSONArray().apply {
+                            loan.installments.forEach { inst ->
+                                put(JSONObject().apply {
+                                    put("id", inst.id)
+                                    put("loanId", inst.loanId)
+                                    put("dueDate", inst.dueDate)
+                                    put("expectedAmount", inst.expectedAmount)
+                                    put("paymentAmount", inst.paymentAmount)
+                                })
+                            }
+                        })
+                        put("payments", JSONArray().apply {
+                            loan.payments.forEach { payment ->
+                                put(JSONObject().apply {
+                                    put("id", payment.id)
+                                    put("loanId", payment.loanId)
+                                    put("amount", payment.amount)
+                                    put("paidAt", payment.paidAt)
+                                    put("savingCategory", payment.savingCategory)
+                                    put("installmentId", payment.installmentId ?: JSONObject.NULL)
+                                })
+                            }
+                        })
+                    })
+                }
             })
         }
         root.toString(2)

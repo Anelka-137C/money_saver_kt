@@ -6,7 +6,10 @@ import com.example.money_saver_android.data.Category
 import com.example.money_saver_android.domain.model.Expense
 import com.example.money_saver_android.domain.model.Loan
 import com.example.money_saver_android.domain.model.LoanPayment
+import com.example.money_saver_android.domain.model.LoanPerson
+import com.example.money_saver_android.domain.model.LoanPersonSummary
 import com.example.money_saver_android.domain.model.Saving
+import com.example.money_saver_android.domain.model.normalizeLoanPersonKey
 import com.example.money_saver_android.domain.usecase.LoanInstallmentInput
 import com.example.money_saver_android.domain.usecase.LoanInstallmentValidationResult
 import com.example.money_saver_android.domain.usecase.LoanResult
@@ -63,14 +66,24 @@ enum class LoanCreationPaymentMode {
 
 enum class LoansTab {
     PENDING,
-    HISTORY
+    HISTORY,
+    PERSONS
 }
 
 data class LoansUiState(
     val selectedTab: LoansTab = LoansTab.PENDING,
     val loans: List<Loan> = emptyList(),
+    val persons: List<LoanPerson> = emptyList(),
+    val personSummaries: List<LoanPersonSummary> = emptyList(),
+    val personsTotalLent: Double = 0.0,
+    val personsTotalPending: Double = 0.0,
     val activeLoans: List<Loan> = emptyList(),
+    val isPendingSearchVisible: Boolean = false,
+    val pendingSearchQuery: String = "",
+    val filteredActiveLoans: List<Loan> = emptyList(),
     val historyLoans: List<Loan> = emptyList(),
+    val historySearchQuery: String = "",
+    val filteredHistoryLoans: List<Loan> = emptyList(),
     val totalReceivable: Double = 0.0,
     val totalPaid: Double = 0.0,
     val historyTotalLent: Double = 0.0,
@@ -81,6 +94,7 @@ data class LoansUiState(
     val todayIso: String = "",
     val showLoanFormDialog: Boolean = false,
     val editingLoanId: Long? = null,
+    val selectedPersonId: Long? = null,
     val personNameInput: String = "",
     val amountLentInput: String = "",
     val amountToReceiveInput: String = "",
@@ -94,6 +108,11 @@ data class LoansUiState(
     val draftInstallmentAmountInput: String = "",
     val errorMessage: String? = null,
     val showDiscardEditLoanDialog: Boolean = false,
+    val showPersonFormDialog: Boolean = false,
+    val editingPerson: LoanPerson? = null,
+    val personDialogNameInput: String = "",
+    val personDialogErrorMessage: String? = null,
+    val personToDelete: LoanPersonSummary? = null,
     val editingScheduleLoan: Loan? = null,
     val scheduleInstallments: List<LoanInstallmentDraft> = emptyList(),
     val editingScheduleInstallmentDraftId: String? = null,
@@ -135,6 +154,9 @@ class LoansViewModel(
         const val MSG_PAYMENT_SAVED = "loans.messages.payment_saved"
         const val MSG_PAYMENT_UPDATED = "loans.messages.payment_updated"
         const val MSG_PAYMENT_DELETED = "loans.messages.payment_deleted"
+        const val MSG_PERSON_SAVED = "loans.messages.person_saved"
+        const val MSG_PERSON_UPDATED = "loans.messages.person_updated"
+        const val MSG_PERSON_DELETED = "loans.messages.person_deleted"
     }
 
     private val initialToday = loanUseCase.todayIso()
@@ -164,23 +186,44 @@ class LoansViewModel(
 
     init {
         viewModelScope.launch {
-            loanUseCase.getAllLoans()
-                .catch { emit(emptyList()) }
-                .collect { loanList ->
-                    val active = loanUseCase.filterActiveLoans(loanList)
-                    val history = loanUseCase.filterHistoryLoans(loanList)
-                    _uiState.update { current ->
-                        current.copy(
-                            loans = loanList,
-                            activeLoans = active,
-                            historyLoans = history,
-                            totalReceivable = loanUseCase.calculateTotalReceivable(active),
-                            totalPaid = loanUseCase.calculateTotalPaid(active),
-                            historyTotalLent = loanUseCase.calculateTotalLent(history),
-                            historyTotalPaid = loanUseCase.calculateTotalPaid(history)
-                        )
-                    }
+            combine(
+                loanUseCase.getAllLoans().catch { emit(emptyList()) },
+                loanUseCase.getAllPersons().catch { emit(emptyList()) }.onStart { emit(emptyList()) }
+            ) { loanList, personList ->
+                loanList to personList
+            }.collect { (loanList, personList) ->
+                val active = loanUseCase.filterActiveLoans(loanList)
+                val history = loanUseCase.filterHistoryLoans(loanList)
+                val summaries = loanUseCase.buildPersonSummaries(personList, loanList)
+                val personsLent = loanUseCase.calculatePersonsTotalLent(summaries)
+                val personsPending = loanUseCase.calculatePersonsTotalPending(summaries)
+                _uiState.update { current ->
+                    val effectivePendingQuery = if (current.isPendingSearchVisible) current.pendingSearchQuery else ""
+                    val filteredActive = loanUseCase.filterActiveLoans(
+                        loans = loanList,
+                        searchQuery = effectivePendingQuery
+                    )
+                    val filteredHistory = loanUseCase.filterHistoryLoans(
+                        loans = loanList,
+                        searchQuery = current.historySearchQuery
+                    )
+                    current.copy(
+                        loans = loanList,
+                        persons = personList,
+                        personSummaries = summaries,
+                        personsTotalLent = personsLent,
+                        personsTotalPending = personsPending,
+                        activeLoans = active,
+                        filteredActiveLoans = filteredActive,
+                        historyLoans = history,
+                        filteredHistoryLoans = filteredHistory,
+                        totalReceivable = loanUseCase.calculateTotalReceivable(filteredActive),
+                        totalPaid = loanUseCase.calculateTotalPaid(filteredActive),
+                        historyTotalLent = loanUseCase.calculateTotalLent(filteredHistory),
+                        historyTotalPaid = loanUseCase.calculateTotalPaid(filteredHistory)
+                    )
                 }
+            }
         }
         viewModelScope.launch {
             combine(
@@ -254,8 +297,215 @@ class LoansViewModel(
         }
     }
 
+    fun togglePendingSearch() {
+        _uiState.update { current ->
+            val nextVisible = !current.isPendingSearchVisible
+            val nextQuery = if (nextVisible) current.pendingSearchQuery else ""
+            val filteredActive = loanUseCase.filterActiveLoans(current.loans, nextQuery)
+            current.copy(
+                isPendingSearchVisible = nextVisible,
+                pendingSearchQuery = nextQuery,
+                filteredActiveLoans = filteredActive,
+                totalReceivable = loanUseCase.calculateTotalReceivable(filteredActive),
+                totalPaid = loanUseCase.calculateTotalPaid(filteredActive)
+            )
+        }
+    }
+
+    fun onPendingSearchQueryChange(query: String) {
+        _uiState.update { current ->
+            val filteredActive = loanUseCase.filterActiveLoans(current.loans, query)
+            current.copy(
+                isPendingSearchVisible = true,
+                pendingSearchQuery = query,
+                filteredActiveLoans = filteredActive,
+                totalReceivable = loanUseCase.calculateTotalReceivable(filteredActive),
+                totalPaid = loanUseCase.calculateTotalPaid(filteredActive)
+            )
+        }
+    }
+
+    fun clearPendingSearch() {
+        onPendingSearchQueryChange("")
+    }
+
+    fun onHistorySearchQueryChange(query: String) {
+        _uiState.update { current ->
+            val filteredHistory = loanUseCase.filterHistoryLoans(current.loans, query)
+            current.copy(
+                historySearchQuery = query,
+                filteredHistoryLoans = filteredHistory,
+                historyTotalLent = loanUseCase.calculateTotalLent(filteredHistory),
+                historyTotalPaid = loanUseCase.calculateTotalPaid(filteredHistory)
+            )
+        }
+    }
+
+    fun clearHistorySearch() {
+        onHistorySearchQueryChange("")
+    }
+
+    fun onPersonSelected(person: LoanPerson) {
+        _uiState.update {
+            it.copy(
+                personNameInput = person.name,
+                selectedPersonId = person.id,
+                errorMessage = null
+            )
+        }
+    }
+
     fun onPersonNameChange(value: String) {
-        _uiState.update { it.copy(personNameInput = value, errorMessage = null) }
+        _uiState.update { current ->
+            val key = normalizeLoanPersonKey(value)
+            val matchedId = if (key.isEmpty()) {
+                null
+            } else {
+                current.persons.find { normalizeLoanPersonKey(it.name) == key }?.id
+            }
+            current.copy(
+                personNameInput = value,
+                selectedPersonId = matchedId,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun openCreatePersonDialog() {
+        _uiState.update {
+            it.copy(
+                showPersonFormDialog = true,
+                editingPerson = null,
+                personDialogNameInput = "",
+                personDialogErrorMessage = null,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun openEditPersonDialog(person: LoanPerson) {
+        _uiState.update {
+            it.copy(
+                showPersonFormDialog = true,
+                editingPerson = person,
+                personDialogNameInput = person.name,
+                personDialogErrorMessage = null,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun closePersonDialog() {
+        _uiState.update {
+            it.copy(
+                showPersonFormDialog = false,
+                editingPerson = null,
+                personDialogNameInput = "",
+                personDialogErrorMessage = null
+            )
+        }
+    }
+
+    fun onPersonDialogNameChange(value: String) {
+        _uiState.update {
+            it.copy(
+                personDialogNameInput = value,
+                personDialogErrorMessage = null
+            )
+        }
+    }
+
+    fun savePerson() {
+        if (isSaving) return
+        val state = _uiState.value
+        val editingPerson = state.editingPerson
+        isSaving = true
+        viewModelScope.launch {
+            try {
+                val result = if (editingPerson == null) {
+                    loanUseCase.addPerson(state.personDialogNameInput)
+                } else {
+                    loanUseCase.updatePerson(editingPerson.id, state.personDialogNameInput)
+                }
+                when (result) {
+                    is LoanResult.Success -> {
+                        _uiState.update {
+                            it.copy(
+                                showPersonFormDialog = false,
+                                editingPerson = null,
+                                personDialogNameInput = "",
+                                personDialogErrorMessage = null,
+                                errorMessage = null,
+                                toastMessage = if (editingPerson == null) MSG_PERSON_SAVED else MSG_PERSON_UPDATED
+                            )
+                        }
+                    }
+                    is LoanResult.Error -> {
+                        _uiState.update { it.copy(personDialogErrorMessage = result.message) }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        personDialogErrorMessage = e.message?.takeIf { msg -> msg.isNotBlank() }
+                            ?: "No se pudo guardar la persona"
+                    )
+                }
+            } finally {
+                isSaving = false
+            }
+        }
+    }
+
+    fun requestDeletePerson(summary: LoanPersonSummary) {
+        _uiState.update { it.copy(personToDelete = summary, errorMessage = null) }
+    }
+
+    fun dismissDeletePerson() {
+        _uiState.update { it.copy(personToDelete = null) }
+    }
+
+    fun confirmDeletePerson() {
+        if (isSaving) return
+        val summary = _uiState.value.personToDelete ?: return
+        isSaving = true
+        viewModelScope.launch {
+            try {
+                when (val result = loanUseCase.deletePerson(summary.person.id)) {
+                    is LoanResult.Success -> {
+                        _uiState.update {
+                            it.copy(
+                                personToDelete = null,
+                                errorMessage = null,
+                                toastMessage = MSG_PERSON_DELETED
+                            )
+                        }
+                    }
+                    is LoanResult.Error -> {
+                        _uiState.update {
+                            it.copy(
+                                personToDelete = null,
+                                errorMessage = result.message
+                            )
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        personToDelete = null,
+                        errorMessage = e.message?.takeIf { msg -> msg.isNotBlank() }
+                            ?: "No se pudo eliminar la persona"
+                    )
+                }
+            } finally {
+                isSaving = false
+            }
+        }
     }
 
     fun onAmountLentChange(value: String) {
@@ -921,6 +1171,7 @@ class LoansViewModel(
                 todayIso = today,
                 showLoanFormDialog = true,
                 editingLoanId = null,
+                selectedPersonId = null,
                 personNameInput = "",
                 amountLentInput = "",
                 amountToReceiveInput = "",
@@ -962,11 +1213,16 @@ class LoansViewModel(
         } else {
             _uiState.value.savingsBalances
         }
+        val matchedPersonId = loan.personId.takeIf { it > 0L }
+            ?: _uiState.value.persons.find {
+                normalizeLoanPersonKey(it.name) == normalizeLoanPersonKey(loan.personName)
+            }?.id
         _uiState.update {
             it.copy(
                 todayIso = today,
                 showLoanFormDialog = true,
                 editingLoanId = loan.id,
+                selectedPersonId = matchedPersonId,
                 editSavingsBalances = editBalances,
                 personNameInput = loan.personName,
                 amountLentInput = formatDraftAmount(loan.amountLent),
@@ -1006,6 +1262,7 @@ class LoansViewModel(
                                 loanToDelete = null,
                                 showLoanFormDialog = if (deletedEditingLoan) false else current.showLoanFormDialog,
                                 editingLoanId = if (deletedEditingLoan) null else current.editingLoanId,
+                                selectedPersonId = if (deletedEditingLoan) null else current.selectedPersonId,
                                 personNameInput = if (deletedEditingLoan) "" else current.personNameInput,
                                 amountLentInput = if (deletedEditingLoan) "" else current.amountLentInput,
                                 amountToReceiveInput = if (deletedEditingLoan) "" else current.amountToReceiveInput,
@@ -1060,6 +1317,7 @@ class LoansViewModel(
                 todayIso = today,
                 showLoanFormDialog = false,
                 editingLoanId = null,
+                selectedPersonId = null,
                 personNameInput = "",
                 amountLentInput = "",
                 amountToReceiveInput = "",
@@ -1230,7 +1488,8 @@ class LoansViewModel(
                         amountToReceiveInput = state.amountToReceiveInput,
                         noteInput = state.noteInput,
                         savingCategoryInput = state.selectedSavingCategory,
-                        installmentInputs = installmentInputs
+                        installmentInputs = installmentInputs,
+                        personId = state.selectedPersonId ?: 0L
                     )
                 } else {
                     loanUseCase.updateLoan(
@@ -1240,7 +1499,8 @@ class LoansViewModel(
                         amountToReceiveInput = state.amountToReceiveInput,
                         noteInput = state.noteInput,
                         savingCategoryInput = state.selectedSavingCategory,
-                        installmentInputs = installmentInputs
+                        installmentInputs = installmentInputs,
+                        personId = state.selectedPersonId ?: 0L
                     ) to null
                 }
                 when (result) {
@@ -1254,6 +1514,7 @@ class LoansViewModel(
                                 todayIso = today,
                                 showLoanFormDialog = false,
                                 editingLoanId = null,
+                                selectedPersonId = null,
                                 personNameInput = "",
                                 amountLentInput = "",
                                 amountToReceiveInput = "",

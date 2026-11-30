@@ -22,6 +22,7 @@ import com.example.money_saver_android.data.defaultCurrencies
 import com.example.money_saver_android.data.local.AppDatabase
 import com.example.money_saver_android.data.local.BudgetDatabase
 import com.example.money_saver_android.data.local.ConfigDatabase
+import com.example.money_saver_android.data.local.LoansDatabase
 import com.example.money_saver_android.data.local.SavingsDatabase
 import com.example.money_saver_android.data.repository.BackupPreferenceRepository
 import com.example.money_saver_android.data.repository.BudgetRepository
@@ -31,11 +32,13 @@ import com.example.money_saver_android.data.repository.ExpenseRepository
 import com.example.money_saver_android.data.repository.FinancialPeriodRepository
 import com.example.money_saver_android.data.repository.IncomeRepository
 import com.example.money_saver_android.data.repository.LanguagePreferenceRepository
+import com.example.money_saver_android.data.repository.LoanRepository
 import com.example.money_saver_android.data.repository.RoomBudgetRepository
 import com.example.money_saver_android.data.repository.RoomCategoryRepository
 import com.example.money_saver_android.data.repository.RoomExpenseRepository
 import com.example.money_saver_android.data.repository.RoomFinancialPeriodRepository
 import com.example.money_saver_android.data.repository.RoomIncomeRepository
+import com.example.money_saver_android.data.repository.RoomLoanRepository
 import com.example.money_saver_android.data.repository.RoomSavingsRepository
 import com.example.money_saver_android.data.repository.SavingsRepository
 import com.example.money_saver_android.data.repository.SharedPrefsBackupPreferenceRepository
@@ -44,6 +47,10 @@ import com.example.money_saver_android.domain.model.Expense
 import com.example.money_saver_android.domain.model.ExpenseFundingSource
 import com.example.money_saver_android.domain.model.FinancialPeriod
 import com.example.money_saver_android.domain.model.Income
+import com.example.money_saver_android.domain.model.Loan
+import com.example.money_saver_android.domain.model.LoanInstallment
+import com.example.money_saver_android.domain.model.LoanPayment
+import com.example.money_saver_android.domain.model.LoanPerson
 import com.example.money_saver_android.domain.model.Saving
 import com.example.money_saver_android.domain.usecase.BackupReminderScheduleCalculator
 import com.example.money_saver_android.domain.usecase.BackupResult
@@ -463,6 +470,23 @@ class BackupAndRestoreAdversarialTest {
         }
     }
 
+    private class AdversarialLoanRepo(
+        initialPersons: List<LoanPerson> = emptyList(),
+        initialLoans: List<Loan> = emptyList(),
+        var failOnReplace: Throwable? = null
+    ) : LoanRepository {
+        val personsFlow = MutableStateFlow(initialPersons)
+        val loansFlow = MutableStateFlow(initialLoans)
+        override fun getAllLoans(): Flow<List<Loan>> = loansFlow
+        override fun getAllPersons(): Flow<List<LoanPerson>> = personsFlow
+        override suspend fun insertLoan(loan: Loan): Long = loan.id
+        override suspend fun replaceAllLoansAndPersons(persons: List<LoanPerson>, loans: List<Loan>) {
+            failOnReplace?.let { throw it }
+            personsFlow.value = persons
+            loansFlow.value = loans
+        }
+    }
+
     private data class BackupHarness(
         val periodRepo: AdversarialPeriodRepo = AdversarialPeriodRepo(),
         val incomeRepo: AdversarialIncomeRepo = AdversarialIncomeRepo(),
@@ -470,6 +494,7 @@ class BackupAndRestoreAdversarialTest {
         val expenseRepo: AdversarialExpenseRepo = AdversarialExpenseRepo(),
         val expenseCatRepo: AdversarialExpenseCategoryRepo = AdversarialExpenseCategoryRepo(),
         val savingsRepo: AdversarialSavingsRepo = AdversarialSavingsRepo(),
+        val loanRepo: AdversarialLoanRepo = AdversarialLoanRepo(),
         val langRepo: AdversarialLangPrefRepo = AdversarialLangPrefRepo(),
         val currencyRepo: AdversarialCurrencyPrefRepo = AdversarialCurrencyPrefRepo(),
         val backupPrefs: AdversarialBackupPrefRepo = AdversarialBackupPrefRepo(),
@@ -487,7 +512,8 @@ class BackupAndRestoreAdversarialTest {
             currencyPreferenceRepository = currencyRepo,
             backupPreferenceRepository = backupPrefs,
             allocationMutex = mutex,
-            nowProvider = { nowMillis }
+            nowProvider = { nowMillis },
+            loanRepository = loanRepo
         )
     }
 
@@ -862,6 +888,43 @@ class BackupAndRestoreAdversarialTest {
             harness.expenseCatRepo.categoriesFlow.value = categories
             harness.savingsRepo.categoriesFlow.value = categories
 
+            val loanPerson = LoanPerson(id = (trial + 1).toLong(), name = "Persona_$trial")
+            harness.loanRepo.personsFlow.value = listOf(loanPerson)
+            val loanLent = rng.nextDouble(10.0, 50_000.0)
+            val loanToReceive = loanLent + rng.nextDouble(0.0, 10_000.0)
+            val loans = listOf(
+                Loan(
+                    id = (trial + 10).toLong(),
+                    personId = loanPerson.id,
+                    personName = loanPerson.name,
+                    amountLent = loanLent,
+                    amountToReceive = loanToReceive,
+                    note = adversarialStrings[rng.nextInt(adversarialStrings.size)],
+                    savingCategory = if (rng.nextBoolean()) "Viajes" else "",
+                    isReactivated = rng.nextBoolean(),
+                    installments = listOf(
+                        LoanInstallment(
+                            id = 100L + trial,
+                            loanId = (trial + 10).toLong(),
+                            dueDate = "2026-12-15",
+                            expectedAmount = loanToReceive,
+                            paymentAmount = 5.0
+                        )
+                    ),
+                    payments = listOf(
+                        LoanPayment(
+                            id = 200L + trial,
+                            loanId = (trial + 10).toLong(),
+                            amount = 5.0,
+                            paidAt = "2026-11-20 09:00",
+                            savingCategory = "Viajes",
+                            installmentId = 100L + trial
+                        )
+                    )
+                )
+            )
+            harness.loanRepo.loansFlow.value = loans
+
             val exportedAt = 1_764_000_000_000L + trial * 1000L
             val useCase = harness.buildUseCase()
             val json = useCase.buildBackupJson(exportedAtMillis = exportedAt)
@@ -882,6 +945,8 @@ class BackupAndRestoreAdversarialTest {
             assertEquals(categories, snapshot.budgetCategories)
             assertEquals(categories, snapshot.expenseCategories)
             assertEquals(categories, snapshot.savingCategories)
+            assertEquals(listOf(loanPerson), snapshot.loanPersons)
+            assertEquals(loans, snapshot.loans)
         }
     }
 
@@ -1223,6 +1288,129 @@ class BackupAndRestoreAdversarialTest {
         assertEquals(listOf(originalSaving), harness.savingsRepo.savingsFlow.value)
         assertEquals("es", harness.langRepo.getLanguage())
         assertEquals("COP", harness.currencyRepo.getCurrency())
+    }
+
+    @Test
+    fun adversarial_restoreBackup_loanRepoFailure_rollsBackAllPriorDatabases() = runBlocking {
+        val originalPeriod = FinancialPeriod(1L, "2026-10-01", "2026-10-31")
+        val originalSaving = Saving(1L, 800.0, "Fondo", "", 1L, 1L, "Salario", "2026-10-02", "")
+        val originalPerson = LoanPerson(1L, "María Castillo")
+        val originalLoan = Loan(id = 1L, personId = 1L, personName = "María Castillo", amountLent = 200.0, amountToReceive = 250.0)
+
+        val harness = BackupHarness(
+            periodRepo = AdversarialPeriodRepo(listOf(originalPeriod)),
+            savingsRepo = AdversarialSavingsRepo(listOf(originalSaving)),
+            loanRepo = AdversarialLoanRepo(
+                initialPersons = listOf(originalPerson),
+                initialLoans = listOf(originalLoan),
+                failOnReplace = RuntimeException("SQLiteConstraintException in loans.db")
+            )
+        )
+
+        val incomingSnapshot = BackupSnapshot(
+            schemaVersion = BackupUseCase.SCHEMA_VERSION,
+            exportedAtMillis = 1_764_300_000_000L,
+            language = "en",
+            currency = "USD",
+            periods = listOf(FinancialPeriod(99L, "2026-11-01", "2026-11-30")),
+            incomes = emptyList(),
+            budgets = emptyList(),
+            expenses = emptyList(),
+            savings = listOf(Saving(99L, 2000.0, "NewSav", "", 99L)),
+            incomeCategories = emptyList(),
+            budgetCategories = emptyList(),
+            expenseCategories = emptyList(),
+            savingCategories = emptyList(),
+            loanPersons = listOf(LoanPerson(99L, "Otro")),
+            loans = listOf(Loan(id = 99L, personId = 99L, personName = "Otro", amountLent = 500.0, amountToReceive = 600.0))
+        )
+
+        val result = harness.buildUseCase().restoreBackup(incomingSnapshot)
+        assertTrue("Restore must report Error when loanRepo replacement fails", result is RestoreResult.Error)
+        assertEquals(listOf(originalPeriod), harness.periodRepo.periodsFlow.value)
+        assertEquals(listOf(originalSaving), harness.savingsRepo.savingsFlow.value)
+        assertEquals(listOf(originalPerson), harness.loanRepo.personsFlow.value)
+        assertEquals(listOf(originalLoan), harness.loanRepo.loansFlow.value)
+    }
+
+    @Test
+    fun adversarial_parseBackupJson_rejectsInvalidLoanAmountsAndPreservesNullOptionals() {
+        val useCase = BackupHarness().buildUseCase()
+
+        val invalidReceiveLowerThanLent = JSONObject(buildMinimalValidBackupJson(schemaVersion = BackupUseCase.SCHEMA_VERSION)).apply {
+            put(
+                "loans",
+                JSONArray().put(
+                    JSONObject().apply {
+                        put("id", 1L)
+                        put("personName", "Carlos")
+                        put("amountLent", 500.0)
+                        put("amountToReceive", 400.0)
+                    }
+                )
+            )
+        }.toString()
+        assertTrue(useCase.parseBackupJson(invalidReceiveLowerThanLent) is RestoreParseResult.Invalid)
+
+        val negativePaymentLoan = JSONObject(buildMinimalValidBackupJson(schemaVersion = BackupUseCase.SCHEMA_VERSION)).apply {
+            put(
+                "loans",
+                JSONArray().put(
+                    JSONObject().apply {
+                        put("id", 1L)
+                        put("personName", "Carlos")
+                        put("amountLent", 500.0)
+                        put("amountToReceive", 500.0)
+                        put(
+                            "payments",
+                            JSONArray().put(
+                                JSONObject().apply {
+                                    put("id", 1L)
+                                    put("amount", -10.0)
+                                    put("paidAt", "2026-11-10 10:00")
+                                }
+                            )
+                        )
+                    }
+                )
+            )
+        }.toString()
+        assertTrue(useCase.parseBackupJson(negativePaymentLoan) is RestoreParseResult.Invalid)
+
+        val validLoanWithNullOptionals = JSONObject(buildMinimalValidBackupJson(schemaVersion = BackupUseCase.SCHEMA_VERSION)).apply {
+            put(
+                "loans",
+                JSONArray().put(
+                    JSONObject().apply {
+                        put("id", 1L)
+                        put("personName", "Carlos")
+                        put("amountLent", 500.0)
+                        put("amountToReceive", 550.0)
+                        put("note", JSONObject.NULL)
+                        put("savingCategory", JSONObject.NULL)
+                        put(
+                            "payments",
+                            JSONArray().put(
+                                JSONObject().apply {
+                                    put("id", 1L)
+                                    put("amount", 100.0)
+                                    put("paidAt", "2026-11-10 10:00")
+                                    put("savingCategory", JSONObject.NULL)
+                                    put("installmentId", JSONObject.NULL)
+                                }
+                            )
+                        )
+                    }
+                )
+            )
+        }.toString()
+        val parsed = useCase.parseBackupJson(validLoanWithNullOptionals)
+        assertTrue(parsed is RestoreParseResult.Valid)
+        val loan = (parsed as RestoreParseResult.Valid).snapshot.loans.single()
+        assertEquals("", loan.note)
+        assertEquals("", loan.savingCategory)
+        assertNull(loan.payments.single().installmentId)
+        assertEquals("", loan.payments.single().savingCategory)
     }
 
     /**
@@ -1648,6 +1836,7 @@ class BackupAndRestoreAdversarialTest {
         val appDb = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
         val budgetDb = Room.inMemoryDatabaseBuilder(context, BudgetDatabase::class.java).allowMainThreadQueries().build()
         val savingsDb = Room.inMemoryDatabaseBuilder(context, SavingsDatabase::class.java).allowMainThreadQueries().build()
+        val loansDb = Room.inMemoryDatabaseBuilder(context, LoansDatabase::class.java).allowMainThreadQueries().build()
 
         try {
             val periodRepo = RoomFinancialPeriodRepository(configDb.financialPeriodDao())
@@ -1656,6 +1845,7 @@ class BackupAndRestoreAdversarialTest {
             val expenseCatRepo = RoomCategoryRepository(appDb.categoryDao())
             val budgetRepo = RoomBudgetRepository(budgetDb.budgetDao(), budgetDb.budgetCategoryDao())
             val savingsRepo = RoomSavingsRepository(savingsDb.savingDao(), savingsDb.savingCategoryDao())
+            val loanRepo = RoomLoanRepository(loansDb.loanDao())
 
             val sqli = "'; DROP TABLE expenses; DROP TABLE incomes; --"
             val hugeDescription = "🔥".repeat(2500)
@@ -1696,11 +1886,47 @@ class BackupAndRestoreAdversarialTest {
             expenseCatRepo.replaceAllCategories(emptyList())
             savingsRepo.replaceAllSavings(emptyList())
             savingsRepo.replaceAllCategories(emptyList())
+            loanRepo.replaceAllLoansAndPersons(emptyList(), emptyList())
 
             assertTrue(periodRepo.getAllPeriods().first().isEmpty())
             assertTrue(expenseRepo.getAllExpenses().first().isEmpty())
             assertTrue(expenseCatRepo.getAllCategories().first().isEmpty())
             assertTrue(savingsRepo.getAllSavings().first().isEmpty())
+            assertTrue(loanRepo.getAllPersons().first().isEmpty())
+            assertTrue(loanRepo.getAllLoans().first().isEmpty())
+
+            // LoansDatabase replaceAll with SQLi, Unicode, duplicate normalized person names and missing explicit personId
+            loanRepo.replaceAllLoansAndPersons(
+                persons = listOf(
+                    LoanPerson(id = 10L, name = "  María   Castillo "),
+                    LoanPerson(id = 11L, name = "maría castillo")
+                ),
+                loans = listOf(
+                    Loan(
+                        id = 20L,
+                        personId = 11L,
+                        personName = "MARÍA CASTILLO",
+                        amountLent = 500.0,
+                        amountToReceive = 600.0,
+                        note = sqli,
+                        savingCategory = sqli,
+                        isReactivated = true
+                    ),
+                    Loan(
+                        id = 21L,
+                        personId = 0L,
+                        personName = "🔥 $sqli",
+                        amountLent = 100.0,
+                        amountToReceive = 100.0
+                    )
+                )
+            )
+            val storedPersons = loanRepo.getAllPersons().first()
+            val storedLoans = loanRepo.getAllLoans().first()
+            assertEquals(2, storedPersons.size)
+            assertEquals(2, storedLoans.size)
+            assertEquals(sqli, storedLoans.first { it.id == 20L }.note)
+            assertTrue(storedLoans.first { it.id == 20L }.isReactivated)
 
             // 3. Duplicate category names with identical subcategories must not duplicate rows
             val duplicateCategories = listOf(
@@ -1720,6 +1946,7 @@ class BackupAndRestoreAdversarialTest {
             appDb.close()
             budgetDb.close()
             savingsDb.close()
+            loansDb.close()
         }
     }
 

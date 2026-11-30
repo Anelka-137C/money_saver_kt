@@ -9,9 +9,14 @@ import com.example.money_saver_android.domain.model.Loan
 import com.example.money_saver_android.domain.model.LoanDueBadgeInfo
 import com.example.money_saver_android.domain.model.LoanInstallment
 import com.example.money_saver_android.domain.model.LoanPayment
+import com.example.money_saver_android.domain.model.LoanPerson
+import com.example.money_saver_android.domain.model.LoanPersonSummary
 import com.example.money_saver_android.domain.model.Saving
 import com.example.money_saver_android.domain.model.isValidLoanIsoDateString
 import com.example.money_saver_android.domain.model.isValidLoanPaymentDateTimeString
+import com.example.money_saver_android.domain.model.matchesLoanPersonSearch
+import com.example.money_saver_android.domain.model.normalizeLoanPersonKey
+import com.example.money_saver_android.domain.model.normalizeLoanPersonName
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
@@ -191,24 +196,62 @@ class LoanUseCase(
 
     fun getAllLoans(): Flow<List<Loan>> = loanRepository.getAllLoans()
 
+    fun getAllPersons(): Flow<List<LoanPerson>> = loanRepository.getAllPersons()
+
     fun getAllSavings(): Flow<List<Saving>> = savingsRepository?.getAllSavings() ?: emptyFlow()
 
     fun getAllExpenses(): Flow<List<Expense>> = expenseRepository?.getAllExpenses() ?: emptyFlow()
 
     fun getSavingCategories(): Flow<List<Category>> = savingsRepository?.getAllCategories() ?: emptyFlow()
 
-    fun filterActiveLoans(loans: List<Loan>): List<Loan> = loans.filter { !it.isInHistory }
+    fun filterActiveLoans(loans: List<Loan>, searchQuery: String = ""): List<Loan> =
+        loans.filter { !it.isInHistory && matchesLoanPersonSearch(it.personName, searchQuery) }
 
-    fun filterHistoryLoans(loans: List<Loan>): List<Loan> =
+    fun filterHistoryLoans(loans: List<Loan>, searchQuery: String = ""): List<Loan> =
         loans
-            .filter { it.isInHistory }
+            .filter { it.isInHistory && matchesLoanPersonSearch(it.personName, searchQuery) }
             .sortedWith(
                 compareByDescending<Loan> { it.lastPaymentPaidAt.orEmpty() }
                     .thenByDescending { it.id }
             )
 
-    private fun sumLoanMetric(loans: List<Loan>, selector: (Loan) -> Double): Double {
-        val totalDecimal = loans
+    fun filterPersons(persons: List<LoanPerson>, query: String): List<LoanPerson> =
+        persons.filter { matchesLoanPersonSearch(it.name, query) }
+
+    fun buildPersonSummaries(
+        persons: List<LoanPerson>,
+        loans: List<Loan>
+    ): List<LoanPersonSummary> {
+        val loansByPersonId = loans.filter { it.personId > 0L }.groupBy { it.personId }
+        val unlinkedLoansByKey = loans.filter { it.personId <= 0L }.groupBy { normalizeLoanPersonKey(it.personName) }
+        return persons.map { person ->
+            val personKey = normalizeLoanPersonKey(person.name)
+            val personLoans = (loansByPersonId[person.id].orEmpty() + unlinkedLoansByKey[personKey].orEmpty())
+            val totalLent = sumMetric(personLoans) { it.amountLent }
+            val totalToReceive = sumMetric(personLoans) { it.amountToReceive }
+            val totalPaid = sumMetric(personLoans) { it.paidAmount }
+            val totalPending = sumMetric(personLoans) { if (it.isInHistory) 0.0 else it.pendingAmount }
+            val completedCount = personLoans.count { it.isInHistory }
+            val activeCount = personLoans.size - completedCount
+            LoanPersonSummary(
+                person = person,
+                totalLent = totalLent,
+                totalToReceive = totalToReceive,
+                totalPaid = totalPaid,
+                totalPending = totalPending,
+                activeLoansCount = activeCount,
+                completedLoansCount = completedCount,
+                totalLoansCount = personLoans.size
+            )
+        }.sortedWith(
+            compareByDescending<LoanPersonSummary> { it.totalLent }
+                .thenBy { it.person.name.lowercase(Locale.ROOT) }
+                .thenBy { it.person.id }
+        )
+    }
+
+    private fun <T> sumMetric(items: List<T>, selector: (T) -> Double): Double {
+        val totalDecimal = items
             .map(selector)
             .filter { it.isFinite() && it > 0.0 }
             .sumBigDecimal()
@@ -218,13 +261,70 @@ class LoanUseCase(
     }
 
     fun calculateTotalReceivable(loans: List<Loan>): Double =
-        sumLoanMetric(loans) { it.pendingAmount }
+        sumMetric(loans) { it.pendingAmount }
 
     fun calculateTotalPaid(loans: List<Loan>): Double =
-        sumLoanMetric(loans) { it.paidAmount }
+        sumMetric(loans) { it.paidAmount }
 
     fun calculateTotalLent(loans: List<Loan>): Double =
-        sumLoanMetric(loans) { it.amountLent }
+        sumMetric(loans) { it.amountLent }
+
+    fun calculatePersonsTotalLent(summaries: List<LoanPersonSummary>): Double =
+        sumMetric(summaries) { it.totalLent }
+
+    fun calculatePersonsTotalPending(summaries: List<LoanPersonSummary>): Double =
+        sumMetric(summaries) { it.totalPending }
+
+    suspend fun addPerson(nameInput: String): LoanResult {
+        val cleanName = normalizeLoanPersonName(nameInput)
+        if (cleanName.isEmpty()) {
+            return LoanResult.Error("Debes ingresar el nombre de la persona")
+        }
+        return loanMutex.withLock {
+            val existingPersons = loanRepository.getAllPersons().first()
+            val key = normalizeLoanPersonKey(cleanName)
+            if (existingPersons.any { normalizeLoanPersonKey(it.name) == key }) {
+                return@withLock LoanResult.Error("Ya existe una persona registrada con ese nombre")
+            }
+            loanRepository.insertPerson(cleanName)
+            LoanResult.Success
+        }
+    }
+
+    suspend fun updatePerson(personId: Long, nameInput: String): LoanResult {
+        val cleanName = normalizeLoanPersonName(nameInput)
+        if (cleanName.isEmpty()) {
+            return LoanResult.Error("Debes ingresar el nombre de la persona")
+        }
+        return loanMutex.withLock {
+            val existingPersons = loanRepository.getAllPersons().first()
+            val target = existingPersons.find { it.id == personId }
+                ?: return@withLock LoanResult.Error("Persona no encontrada")
+            val key = normalizeLoanPersonKey(cleanName)
+            if (existingPersons.any { it.id != personId && normalizeLoanPersonKey(it.name) == key }) {
+                return@withLock LoanResult.Error("Ya existe otra persona registrada con ese nombre")
+            }
+            loanRepository.updatePerson(target.copy(name = cleanName))
+            LoanResult.Success
+        }
+    }
+
+    suspend fun deletePerson(personId: Long): LoanResult {
+        return loanMutex.withLock {
+            val existingPersons = loanRepository.getAllPersons().first()
+            existingPersons.find { it.id == personId }
+                ?: return@withLock LoanResult.Error("Persona no encontrada")
+            val linkedCount = loanRepository.countLoansForPerson(personId)
+            val allLoans = loanRepository.getAllLoans().first()
+            if (linkedCount > 0 || allLoans.any { it.personId == personId }) {
+                return@withLock LoanResult.Error(
+                    "No se puede eliminar la persona porque tiene préstamos asociados"
+                )
+            }
+            loanRepository.deletePerson(personId)
+            LoanResult.Success
+        }
+    }
 
     fun calculateTabMetrics(loans: List<Loan>): LoanTabMetrics {
         val active = filterActiveLoans(loans)
@@ -290,14 +390,16 @@ class LoanUseCase(
         amountToReceiveInput: String,
         noteInput: String = "",
         savingCategoryInput: String = "",
-        installmentInputs: List<LoanInstallmentInput> = emptyList()
+        installmentInputs: List<LoanInstallmentInput> = emptyList(),
+        personId: Long = 0L
     ): LoanResult = saveLoanReturningCreated(
         personNameInput = personNameInput,
         amountLentInput = amountLentInput,
         amountToReceiveInput = amountToReceiveInput,
         noteInput = noteInput,
         savingCategoryInput = savingCategoryInput,
-        installmentInputs = installmentInputs
+        installmentInputs = installmentInputs,
+        personId = personId
     ).first
 
     suspend fun saveLoanReturningCreated(
@@ -306,9 +408,10 @@ class LoanUseCase(
         amountToReceiveInput: String,
         noteInput: String = "",
         savingCategoryInput: String = "",
-        installmentInputs: List<LoanInstallmentInput> = emptyList()
+        installmentInputs: List<LoanInstallmentInput> = emptyList(),
+        personId: Long = 0L
     ): Pair<LoanResult, Loan?> {
-        val trimmedPerson = personNameInput.trim { it.isWhitespace() }
+        val trimmedPerson = normalizeLoanPersonName(personNameInput)
         if (trimmedPerson.isEmpty()) {
             return LoanResult.Error("Debes ingresar el nombre de la persona") to null
         }
@@ -343,7 +446,8 @@ class LoanUseCase(
                 amountToReceive = amountToReceive,
                 note = trimmedNote,
                 savingCategory = "",
-                installments = validatedInstallments
+                installments = validatedInstallments,
+                personId = personId
             )
             val newId = loanRepository.insertLoan(draftLoan)
             return LoanResult.Success to draftLoan.copy(id = newId)
@@ -384,7 +488,8 @@ class LoanUseCase(
                 amountToReceive = amountToReceive,
                 note = trimmedNote,
                 savingCategory = canonicalCategory,
-                installments = validatedInstallments
+                installments = validatedInstallments,
+                personId = personId
             )
             val newId = loanRepository.insertLoan(draftLoan)
             LoanResult.Success to draftLoan.copy(id = newId)
@@ -944,9 +1049,10 @@ class LoanUseCase(
         amountToReceiveInput: String,
         noteInput: String = "",
         savingCategoryInput: String = "",
-        installmentInputs: List<LoanInstallmentInput> = emptyList()
+        installmentInputs: List<LoanInstallmentInput> = emptyList(),
+        personId: Long = 0L
     ): LoanResult {
-        val trimmedPerson = personNameInput.trim { it.isWhitespace() }
+        val trimmedPerson = normalizeLoanPersonName(personNameInput)
         if (trimmedPerson.isEmpty()) {
             return LoanResult.Error("Debes ingresar el nombre de la persona")
         }
@@ -1029,6 +1135,12 @@ class LoanUseCase(
                 canonicalCategory
             }
 
+            val resolvedPersonId = when {
+                personId > 0L -> personId
+                normalizeLoanPersonKey(trimmedPerson) == normalizeLoanPersonKey(existingLoan.personName) ->
+                    existingLoan.personId
+                else -> 0L
+            }
             loanRepository.updateLoan(
                 Loan(
                     id = loanId,
@@ -1039,7 +1151,8 @@ class LoanUseCase(
                     savingCategory = resolvedCategory,
                     installments = validatedInstallments.map { it.copy(loanId = loanId) },
                     payments = existingLoan.payments,
-                    isReactivated = false
+                    isReactivated = false,
+                    personId = resolvedPersonId
                 )
             )
             LoanResult.Success

@@ -5,6 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -898,5 +899,323 @@ class LoansViewTest {
         composeTestRule.onNodeWithTag("tab_loans_pending").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("loan_card_$settledId").assertIsDisplayed()
+    }
+
+    @Test
+    fun addLoanDialog_searchablePersonDropdown_filtersSelectsExistingAndCreatesNewPerson() {
+        val mariaId: Long
+        val carlosId: Long
+        runBlocking {
+            mariaId = loanRepo.insertPerson("María Castillo")
+            carlosId = loanRepo.insertPerson("Carlos Ruiz")
+        }
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalI18nManager provides i18nManager) {
+                LoansView(loansViewModel = loansViewModel, i18nManager = i18nManager, currency = usd)
+            }
+        }
+
+        // Open AddLoanDialog and toggle dropdown -> shows both persons
+        composeTestRule.onNodeWithTag("btn_add_loan_bottom").performClick()
+        composeTestRule.onNodeWithTag("btn_toggle_loan_person_dropdown").performClick()
+        composeTestRule.onNodeWithTag("dropdown_loan_persons").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("loan_person_option_$mariaId").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("loan_person_option_$carlosId").assertIsDisplayed()
+
+        // Filter by accentless "maria" -> only María Castillo remains visible
+        composeTestRule.onNodeWithTag("input_loan_person").performTextInput("maria")
+        composeTestRule.onNodeWithTag("loan_person_option_$mariaId").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("loan_person_option_$carlosId").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("loan_person_option_create_new").assertIsDisplayed()
+
+        // Select existing person
+        composeTestRule.onNodeWithTag("loan_person_option_$mariaId").performClick()
+        composeTestRule.onNodeWithTag("input_loan_person").assertTextContains("María Castillo")
+        composeTestRule.onNodeWithTag("dropdown_loan_persons").assertDoesNotExist()
+
+        composeTestRule.onNodeWithTag("input_loan_amount_lent").performTextInput("300")
+        composeTestRule.onNodeWithTag("btn_save_loan_dialog").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(1, loanRepo.loansFlow.value.size)
+        assertEquals(mariaId, loanRepo.loansFlow.value.single().personId)
+
+        // Open dialog again, type new person and tap "+ Crear" option -> auto-creates person on save
+        composeTestRule.onNodeWithTag("btn_add_loan_bottom").performClick()
+        composeTestRule.onNodeWithTag("input_loan_person").performTextInput("Sofía Méndez")
+        composeTestRule.onNodeWithTag("loan_person_option_create_new").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("input_loan_amount_lent").performTextInput("200")
+        composeTestRule.onNodeWithTag("btn_save_loan_dialog").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(3, loanRepo.personsFlow.value.size)
+        assertTrue(loanRepo.personsFlow.value.any { it.name == "Sofía Méndez" })
+    }
+
+    @Test
+    fun historyTab_searchBarFiltersCardsRecalculatesTotalsAndShowsEmptySearchState() {
+        val mariaId: Long
+        val luisId: Long
+        runBlocking {
+            mariaId = loanRepo.insertLoan(
+                Loan(
+                    personName = "María Castillo",
+                    amountLent = 400.0,
+                    amountToReceive = 450.0,
+                    payments = listOf(
+                        LoanPayment(amount = 450.0, paidAt = "2026-11-20 10:00", savingCategory = "Emergencias")
+                    )
+                )
+            )
+            luisId = loanRepo.insertLoan(
+                Loan(
+                    personName = "Luis Gómez",
+                    amountLent = 600.0,
+                    amountToReceive = 700.0,
+                    payments = listOf(
+                        LoanPayment(amount = 700.0, paidAt = "2026-11-22 10:00", savingCategory = "Emergencias")
+                    )
+                )
+            )
+        }
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalI18nManager provides i18nManager) {
+                LoansView(loansViewModel = loansViewModel, i18nManager = i18nManager, currency = usd)
+            }
+        }
+
+        composeTestRule.onNodeWithTag("tab_loans_history").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("input_loans_history_search").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("text_loans_history_count").assertTextContains("2 registros")
+        composeTestRule.onNodeWithTag("text_loans_history_total_lent").assertTextContains("$ 1,000.00")
+        composeTestRule.onNodeWithTag("text_loans_history_total_paid").assertTextContains("$ 1,150.00")
+
+        // Search "maria" (diacritic-insensitive) -> filters to María only and recalculates totals
+        composeTestRule.onNodeWithTag("input_loans_history_search").performTextInput("maria")
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("loan_history_card_$mariaId").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("loan_history_card_$luisId").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("text_loans_history_count").assertTextContains("1 registro")
+        composeTestRule.onNodeWithTag("text_loans_history_total_lent").assertTextContains("$ 400.00")
+        composeTestRule.onNodeWithTag("text_loans_history_total_paid").assertTextContains("$ 450.00")
+
+        // Search non-existent -> shows search empty card
+        composeTestRule.onNodeWithTag("btn_clear_loans_history_search").performClick()
+        composeTestRule.onNodeWithTag("input_loans_history_search").performTextInput("zzznomatch")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("text_loans_history_search_empty").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("text_loans_history_count").assertTextContains("0 registros")
+
+        // Clear search restores full history
+        composeTestRule.onNodeWithTag("btn_clear_loans_history_search").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("text_loans_history_count").assertTextContains("2 registros")
+        composeTestRule.onNodeWithTag("loan_history_card_$mariaId").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("loan_history_card_$luisId").assertIsDisplayed()
+    }
+
+    @Test
+    fun personsTab_displaysTotalsCreatesRenamesAndEnforcesDeleteConstraints() {
+        val mariaLoanId: Long
+        runBlocking {
+            mariaLoanId = loanRepo.insertLoan(
+                Loan(
+                    personName = "María Castillo",
+                    amountLent = 1000.0,
+                    amountToReceive = 1200.0,
+                    payments = listOf(
+                        LoanPayment(amount = 300.0, paidAt = "2026-11-20 10:00", savingCategory = "Emergencias")
+                    )
+                )
+            )
+        }
+        val mariaPersonId = loanRepo.personsFlow.value.single().id
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalI18nManager provides i18nManager) {
+                LoansView(loansViewModel = loansViewModel, i18nManager = i18nManager, currency = usd)
+            }
+        }
+
+        composeTestRule.onNodeWithTag("tab_loans_persons").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("text_loans_persons_section_title").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("text_loans_persons_count").assertTextContains("1 persona")
+        composeTestRule.onNodeWithTag("text_loans_persons_total_lent").assertTextContains("$ 1,000.00")
+        composeTestRule.onNodeWithTag("text_loans_persons_total_pending").assertTextContains("$ 900.00")
+        composeTestRule.onNodeWithTag("loan_person_lent_$mariaPersonId", useUnmergedTree = true)
+            .assertTextContains("$ 1,000.00")
+        composeTestRule.onNodeWithTag("loan_person_paid_$mariaPersonId", useUnmergedTree = true)
+            .assertTextContains("$ 300.00")
+        composeTestRule.onNodeWithTag("loan_person_pending_$mariaPersonId", useUnmergedTree = true)
+            .assertTextContains("$ 900.00")
+
+        // Create a new person manually using bottom button
+        composeTestRule.onNodeWithTag("btn_add_person_bottom").performClick()
+        composeTestRule.onNodeWithTag("card_loan_person_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("input_person_dialog_name").performTextInput("Pedro Ramírez")
+        composeTestRule.onNodeWithTag("btn_save_person_dialog").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("text_loans_persons_count").assertTextContains("2 personas")
+        val pedroPersonId = loanRepo.personsFlow.value.single { it.name == "Pedro Ramírez" }.id
+
+        // Rename María Castillo -> María Gómez and verify loan card updates too
+        composeTestRule.onNodeWithTag("btn_options_person_$mariaPersonId").performClick()
+        composeTestRule.onNodeWithTag("btn_edit_person_$mariaPersonId").performClick()
+        composeTestRule.onNodeWithTag("input_person_dialog_name").performTextClearance()
+        composeTestRule.onNodeWithTag("input_person_dialog_name").performTextInput("María Gómez")
+        composeTestRule.onNodeWithTag("btn_save_person_dialog").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText("María Gómez", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("tab_loans_pending").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("loan_card_$mariaLoanId").assertIsDisplayed()
+        composeTestRule.onNodeWithText("María Gómez", useUnmergedTree = true).assertIsDisplayed()
+
+        // Switch back to Personas: deleting María (has loan) shows error banner
+        composeTestRule.onNodeWithTag("tab_loans_persons").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("btn_options_person_$mariaPersonId").performClick()
+        composeTestRule.onNodeWithTag("btn_delete_person_$mariaPersonId").performClick()
+        composeTestRule.onNodeWithTag("dialog_delete_loan_person").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("btn_confirm_delete_loan_person").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("banner_loans_error").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("loan_person_card_$mariaPersonId").assertIsDisplayed()
+
+        // Deleting Pedro (no loans) succeeds
+        composeTestRule.onNodeWithTag("btn_options_person_$pedroPersonId").performClick()
+        composeTestRule.onNodeWithTag("btn_delete_person_$pedroPersonId").performClick()
+        composeTestRule.onNodeWithTag("btn_confirm_delete_loan_person").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("loan_person_card_$pedroPersonId").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("text_loans_persons_count").assertTextContains("1 persona")
+    }
+
+    @Test
+    fun pendingTab_searchButtonInCardTogglesSearchBoxBelowCardAndFiltersLoansAndTotals() {
+        val mariaId: Long
+        val luisId: Long
+        runBlocking {
+            mariaId = loanRepo.insertLoan(
+                Loan(
+                    personName = "María Castillo",
+                    amountLent = 400.0,
+                    amountToReceive = 500.0,
+                    payments = listOf(
+                        LoanPayment(amount = 100.0, paidAt = "2026-11-20 10:00", savingCategory = "Emergencias")
+                    )
+                )
+            )
+            luisId = loanRepo.insertLoan(
+                Loan(
+                    personName = "Luis Gómez",
+                    amountLent = 600.0,
+                    amountToReceive = 700.0,
+                    payments = listOf(
+                        LoanPayment(amount = 200.0, paidAt = "2026-11-22 10:00", savingCategory = "Emergencias")
+                    )
+                )
+            )
+        }
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalI18nManager provides i18nManager) {
+                LoansView(loansViewModel = loansViewModel, i18nManager = i18nManager, currency = usd)
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // Icon-only search button is displayed on the right side of the PENDING card; search box is initially hidden
+        composeTestRule.onNodeWithTag("btn_toggle_pending_loans_search").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Búsqueda por persona").assertDoesNotExist()
+        val initialCardBounds = composeTestRule.onNodeWithTag("card_loans_summary").getUnclippedBoundsInRoot()
+        val searchBtnBounds = composeTestRule.onNodeWithTag("btn_toggle_pending_loans_search").getUnclippedBoundsInRoot()
+        val paidTextBounds = composeTestRule.onNodeWithTag("text_loans_total_paid", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected search icon button (${searchBtnBounds.left}) to be on the right of paid amount (${paidTextBounds.right})",
+            searchBtnBounds.left >= paidTextBounds.right
+        )
+        assertTrue(
+            "Expected search icon button (${searchBtnBounds.right}) to be inside the summary card (${initialCardBounds.right})",
+            searchBtnBounds.right <= initialCardBounds.right
+        )
+        composeTestRule.onNodeWithTag("input_loans_pending_search").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("text_loans_count").assertTextContains("2 préstamos")
+        composeTestRule.onNodeWithTag("text_loans_total_receivable").assertTextContains("$ 900.00")
+        composeTestRule.onNodeWithTag("text_loans_total_paid").assertTextContains("$ 300.00")
+
+        // Button does not exist on HISTORY or PERSONS tabs
+        composeTestRule.onNodeWithTag("tab_loans_history").performClick()
+        composeTestRule.onNodeWithTag("btn_toggle_pending_loans_search").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("tab_loans_persons").performClick()
+        composeTestRule.onNodeWithTag("btn_toggle_pending_loans_search").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("tab_loans_pending").performClick()
+        composeTestRule.waitForIdle()
+
+        // Tap button -> search box appears BELOW summary card with placeholder "Ingresar nombre"
+        composeTestRule.onNodeWithTag("btn_toggle_pending_loans_search").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("input_loans_pending_search").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Ingresar nombre").assertIsDisplayed()
+
+        val cardBounds = composeTestRule.onNodeWithTag("card_loans_summary").getUnclippedBoundsInRoot()
+        val searchBounds = composeTestRule.onNodeWithTag("input_loans_pending_search").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected search field (${searchBounds.top}) to be below summary card (${cardBounds.bottom})",
+            searchBounds.top >= cardBounds.bottom
+        )
+
+        // Search "maria" (case/accent-insensitive) -> filters cards and recalculates totals
+        composeTestRule.onNodeWithTag("input_loans_pending_search").performTextInput("maria")
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("loan_card_$mariaId").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("loan_card_$luisId").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("text_loans_count").assertTextContains("1 préstamo")
+        composeTestRule.onNodeWithTag("text_loans_total_receivable").assertTextContains("$ 400.00")
+        composeTestRule.onNodeWithTag("text_loans_total_paid").assertTextContains("$ 100.00")
+
+        // Search with no matches shows dedicated empty card
+        composeTestRule.onNodeWithTag("btn_clear_loans_pending_search").performClick()
+        composeTestRule.onNodeWithTag("input_loans_pending_search").performTextInput("zzznomatch")
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("text_loans_pending_search_empty").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("text_loans_count").assertTextContains("0 préstamos")
+        composeTestRule.onNodeWithTag("text_loans_total_receivable").assertTextContains("$ 0.00")
+        composeTestRule.onNodeWithTag("text_loans_total_paid").assertTextContains("$ 0.00")
+
+        // Clear keeps search box open and restores full list & totals
+        composeTestRule.onNodeWithTag("btn_clear_loans_pending_search").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("input_loans_pending_search").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("text_loans_count").assertTextContains("2 préstamos")
+        composeTestRule.onNodeWithTag("loan_card_$mariaId").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("loan_card_$luisId").assertIsDisplayed()
+
+        // Filter again and tap card button to close -> hides box, clears query and restores full totals
+        composeTestRule.onNodeWithTag("input_loans_pending_search").performTextInput("luis")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("text_loans_total_receivable").assertTextContains("$ 500.00")
+
+        composeTestRule.onNodeWithTag("btn_toggle_pending_loans_search").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("input_loans_pending_search").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("text_loans_count").assertTextContains("2 préstamos")
+        composeTestRule.onNodeWithTag("text_loans_total_receivable").assertTextContains("$ 900.00")
+        composeTestRule.onNodeWithTag("text_loans_total_paid").assertTextContains("$ 300.00")
+        composeTestRule.onNodeWithTag("loan_card_$mariaId").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("loan_card_$luisId").assertIsDisplayed()
     }
 }

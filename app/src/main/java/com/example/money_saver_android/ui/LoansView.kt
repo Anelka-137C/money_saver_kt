@@ -23,9 +23,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,6 +61,8 @@ import com.example.money_saver_android.ui.components.loans.DeleteLoanConfirmatio
 import com.example.money_saver_android.ui.components.loans.LoanCardItem
 import com.example.money_saver_android.ui.components.loans.LoanHistoryCardItem
 import com.example.money_saver_android.ui.components.loans.LoanPaymentHistorySheet
+import com.example.money_saver_android.ui.components.loans.LoanPersonCardItem
+import com.example.money_saver_android.ui.components.loans.LoanPersonFormDialog
 import com.example.money_saver_android.ui.components.loans.LoanScheduleDialog
 import com.example.money_saver_android.ui.components.loans.LoansSummaryCard
 import com.example.money_saver_android.ui.components.loans.LoansSummaryVariant
@@ -67,6 +72,7 @@ import com.example.money_saver_android.ui.theme.BorderColor
 import com.example.money_saver_android.ui.theme.CardBackground
 import com.example.money_saver_android.ui.theme.DarkBackground
 import com.example.money_saver_android.ui.theme.ErrorRed
+import com.example.money_saver_android.ui.theme.FieldBackground
 import com.example.money_saver_android.ui.theme.GreenAccent
 import com.example.money_saver_android.ui.theme.TextPrimary
 import com.example.money_saver_android.ui.theme.TextSecondary
@@ -133,14 +139,24 @@ fun LoansView(
                     .clip(CircleShape)
                     .background(GreenAccent)
                     .clickable {
-                        loansViewModel.openCreateLoanDialog()
+                        if (state.selectedTab == LoansTab.PERSONS) {
+                            loansViewModel.openCreatePersonDialog()
+                        } else {
+                            loansViewModel.openCreateLoanDialog()
+                        }
                     }
                     .testTag("btn_add_loan_top"),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.Add,
-                    contentDescription = t("loans.actions.register_loan"),
+                    contentDescription = t(
+                        if (state.selectedTab == LoansTab.PERSONS) {
+                            "loans.actions.register_person"
+                        } else {
+                            "loans.actions.register_loan"
+                        }
+                    ),
                     tint = Color.Black,
                     modifier = Modifier.size(20.dp)
                 )
@@ -155,24 +171,64 @@ fun LoansView(
             }
         )
 
-        if (state.selectedTab == LoansTab.PENDING) {
-            LoansSummaryCard(
-                primaryAmount = state.totalReceivable,
-                secondaryAmount = state.totalPaid,
-                currency = currency,
-                variant = LoansSummaryVariant.PENDING
+        if (state.selectedTab == LoansTab.HISTORY) {
+            LoanPersonSearchField(
+                value = state.historySearchQuery,
+                onValueChange = loansViewModel::onHistorySearchQueryChange,
+                onClearClick = loansViewModel::clearHistorySearch,
+                placeholder = t("loans.history.search_placeholder"),
+                inputTestTag = "input_loans_history_search",
+                clearButtonTestTag = "btn_clear_loans_history_search"
             )
-        } else {
-            LoansSummaryCard(
-                primaryAmount = state.historyTotalLent,
-                secondaryAmount = state.historyTotalPaid,
-                currency = currency,
-                variant = LoansSummaryVariant.HISTORY
+        }
+
+        when (state.selectedTab) {
+            LoansTab.PENDING -> {
+                LoansSummaryCard(
+                    primaryAmount = state.totalReceivable,
+                    secondaryAmount = state.totalPaid,
+                    currency = currency,
+                    variant = LoansSummaryVariant.PENDING,
+                    isSearchVisible = state.isPendingSearchVisible,
+                    onToggleSearchClick = {
+                        if (state.isPendingSearchVisible) {
+                            hideKeyboard(context, view, keyboardController, focusManager)
+                        }
+                        loansViewModel.togglePendingSearch()
+                    }
+                )
+            }
+            LoansTab.HISTORY -> {
+                LoansSummaryCard(
+                    primaryAmount = state.historyTotalLent,
+                    secondaryAmount = state.historyTotalPaid,
+                    currency = currency,
+                    variant = LoansSummaryVariant.HISTORY
+                )
+            }
+            LoansTab.PERSONS -> {
+                LoansSummaryCard(
+                    primaryAmount = state.personsTotalLent,
+                    secondaryAmount = state.personsTotalPending,
+                    currency = currency,
+                    variant = LoansSummaryVariant.PERSONS
+                )
+            }
+        }
+
+        if (state.selectedTab == LoansTab.PENDING && state.isPendingSearchVisible) {
+            LoanPersonSearchField(
+                value = state.pendingSearchQuery,
+                onValueChange = loansViewModel::onPendingSearchQueryChange,
+                onClearClick = loansViewModel::clearPendingSearch,
+                placeholder = t("loans.pending.search_placeholder"),
+                inputTestTag = "input_loans_pending_search",
+                clearButtonTestTag = "btn_clear_loans_pending_search"
             )
         }
 
         val mainScreenError = state.errorMessage?.takeIf {
-            !state.showLoanFormDialog && state.historyLoanId == null
+            !state.showLoanFormDialog && !state.showPersonFormDialog && state.historyLoanId == null
         }
         if (!mainScreenError.isNullOrBlank()) {
             Row(
@@ -209,114 +265,175 @@ fun LoansView(
             }
         }
 
-        val isPendingTab = state.selectedTab == LoansTab.PENDING
+        val sectionTitleKey = when (state.selectedTab) {
+            LoansTab.PENDING -> "loans.section.pending_title"
+            LoansTab.HISTORY -> "loans.section.history_title"
+            LoansTab.PERSONS -> "loans.section.persons_title"
+        }
+        val sectionTitleTag = when (state.selectedTab) {
+            LoansTab.PENDING -> "text_loans_pending_section_title"
+            LoansTab.HISTORY -> "text_loans_history_section_title"
+            LoansTab.PERSONS -> "text_loans_persons_section_title"
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = t(if (isPendingTab) "loans.section.pending_title" else "loans.section.history_title"),
+                text = t(sectionTitleKey),
                 color = TextPrimary,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.testTag(
-                    if (isPendingTab) "text_loans_pending_section_title" else "text_loans_history_section_title"
-                )
+                modifier = Modifier.testTag(sectionTitleTag)
             )
-            if (isPendingTab) {
-                val countLabel = if (state.activeLoans.size == 1) {
-                    t("loans.section.count_singular")
-                } else {
-                    t("loans.section.count_plural")
+            when (state.selectedTab) {
+                LoansTab.PENDING -> {
+                    val countLabel = if (state.filteredActiveLoans.size == 1) {
+                        t("loans.section.count_singular")
+                    } else {
+                        t("loans.section.count_plural")
+                    }
+                    Text(
+                        text = "${state.filteredActiveLoans.size} $countLabel",
+                        color = TextSecondary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.testTag("text_loans_count")
+                    )
                 }
-                Text(
-                    text = "${state.activeLoans.size} $countLabel",
-                    color = TextSecondary,
-                    fontSize = 13.sp,
-                    modifier = Modifier.testTag("text_loans_count")
-                )
-            } else {
-                val recordLabel = if (state.historyLoans.size == 1) {
-                    t("loans.section.record_singular")
-                } else {
-                    t("loans.section.record_plural")
+                LoansTab.HISTORY -> {
+                    val recordLabel = if (state.filteredHistoryLoans.size == 1) {
+                        t("loans.section.record_singular")
+                    } else {
+                        t("loans.section.record_plural")
+                    }
+                    Text(
+                        text = "${state.filteredHistoryLoans.size} $recordLabel",
+                        color = TextSecondary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.testTag("text_loans_history_count")
+                    )
                 }
-                Text(
-                    text = "${state.historyLoans.size} $recordLabel",
-                    color = TextSecondary,
-                    fontSize = 13.sp,
-                    modifier = Modifier.testTag("text_loans_history_count")
-                )
+                LoansTab.PERSONS -> {
+                    val personLabel = if (state.personSummaries.size == 1) {
+                        t("loans.section.person_singular")
+                    } else {
+                        t("loans.section.person_plural")
+                    }
+                    Text(
+                        text = "${state.personSummaries.size} $personLabel",
+                        color = TextSecondary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.testTag("text_loans_persons_count")
+                    )
+                }
             }
         }
 
         val pendingScrollState = rememberScrollState()
         val historyScrollState = rememberScrollState()
+        val personsScrollState = rememberScrollState()
         val listModifier = Modifier
             .fillMaxWidth()
             .weight(1f)
 
-        if (isPendingTab) {
-            Column(
-                modifier = listModifier
-                    .verticalScroll(pendingScrollState)
-                    .testTag("list_loans_pending"),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                if (state.activeLoans.isEmpty()) {
-                    val emptyKey = if (state.historyLoans.isNotEmpty()) {
-                        "loans.empty.pending_message"
-                    } else {
-                        "loans.empty.message"
-                    }
-                    LoansEmptyCard(
-                        message = t(emptyKey),
-                        testTag = "text_loans_empty"
-                    )
-                } else {
-                    state.activeLoans.forEach { loan ->
-                        LoanCardItem(
-                            loan = loan,
-                            currency = currency,
-                            todayIso = state.todayIso,
-                            onManageInstallmentsClick = { loansViewModel.openScheduleDialog(loan) },
-                            onPaymentHistoryClick = { loansViewModel.openPaymentHistory(loan) },
-                            onRegisterPaymentClick = { loansViewModel.openPaymentDialog(loan) },
-                            onEditClick = {
-                                loansViewModel.startEditingLoan(loan)
-                            },
-                            onDeleteClick = { loansViewModel.requestDeleteLoan(loan) }
+        when (state.selectedTab) {
+            LoansTab.PENDING -> {
+                Column(
+                    modifier = listModifier
+                        .verticalScroll(pendingScrollState)
+                        .testTag("list_loans_pending"),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (state.activeLoans.isEmpty()) {
+                        val emptyKey = if (state.historyLoans.isNotEmpty()) {
+                            "loans.empty.pending_message"
+                        } else {
+                            "loans.empty.message"
+                        }
+                        LoansEmptyCard(
+                            message = t(emptyKey),
+                            testTag = "text_loans_empty"
                         )
+                    } else if (state.filteredActiveLoans.isEmpty()) {
+                        LoansEmptyCard(
+                            message = t("loans.empty.pending_search_message"),
+                            testTag = "text_loans_pending_search_empty"
+                        )
+                    } else {
+                        state.filteredActiveLoans.forEach { loan ->
+                            LoanCardItem(
+                                loan = loan,
+                                currency = currency,
+                                todayIso = state.todayIso,
+                                onManageInstallmentsClick = { loansViewModel.openScheduleDialog(loan) },
+                                onPaymentHistoryClick = { loansViewModel.openPaymentHistory(loan) },
+                                onRegisterPaymentClick = { loansViewModel.openPaymentDialog(loan) },
+                                onEditClick = {
+                                    loansViewModel.startEditingLoan(loan)
+                                },
+                                onDeleteClick = { loansViewModel.requestDeleteLoan(loan) }
+                            )
+                        }
                     }
                 }
             }
-        } else {
-            Column(
-                modifier = listModifier
-                    .verticalScroll(historyScrollState)
-                    .testTag("list_loans_history"),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                if (state.historyLoans.isEmpty()) {
-                    LoansEmptyCard(
-                        message = t("loans.empty.history_message"),
-                        testTag = "text_loans_history_empty"
-                    )
-                } else {
-                    state.historyLoans.forEach { loan ->
-                        LoanHistoryCardItem(
-                            loan = loan,
-                            currency = currency,
-                            onReactivateClick = { loansViewModel.reactivateLoan(loan) },
-                            onPaymentHistoryClick = { loansViewModel.openPaymentHistory(loan) }
+            LoansTab.HISTORY -> {
+                Column(
+                    modifier = listModifier
+                        .verticalScroll(historyScrollState)
+                        .testTag("list_loans_history"),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (state.historyLoans.isEmpty()) {
+                        LoansEmptyCard(
+                            message = t("loans.empty.history_message"),
+                            testTag = "text_loans_history_empty"
                         )
+                    } else if (state.filteredHistoryLoans.isEmpty()) {
+                        LoansEmptyCard(
+                            message = t("loans.empty.history_search_message"),
+                            testTag = "text_loans_history_search_empty"
+                        )
+                    } else {
+                        state.filteredHistoryLoans.forEach { loan ->
+                            LoanHistoryCardItem(
+                                loan = loan,
+                                currency = currency,
+                                onReactivateClick = { loansViewModel.reactivateLoan(loan) },
+                                onPaymentHistoryClick = { loansViewModel.openPaymentHistory(loan) }
+                            )
+                        }
+                    }
+                }
+            }
+            LoansTab.PERSONS -> {
+                Column(
+                    modifier = listModifier
+                        .verticalScroll(personsScrollState)
+                        .testTag("list_loans_persons"),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (state.personSummaries.isEmpty()) {
+                        LoansEmptyCard(
+                            message = t("loans.empty.persons_message"),
+                            testTag = "text_loans_persons_empty"
+                        )
+                    } else {
+                        state.personSummaries.forEach { summary ->
+                            LoanPersonCardItem(
+                                summary = summary,
+                                currency = currency,
+                                onRenameClick = { loansViewModel.openEditPersonDialog(summary.person) },
+                                onDeleteClick = { loansViewModel.requestDeletePerson(summary) }
+                            )
+                        }
                     }
                 }
             }
         }
 
-        if (isPendingTab) {
+        if (state.selectedTab == LoansTab.PENDING) {
             OutlinedButton(
                 onClick = {
                     loansViewModel.openCreateLoanDialog()
@@ -342,6 +459,32 @@ fun LoansView(
                     fontWeight = FontWeight.SemiBold
                 )
             }
+        } else if (state.selectedTab == LoansTab.PERSONS) {
+            OutlinedButton(
+                onClick = {
+                    loansViewModel.openCreatePersonDialog()
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("btn_add_person_bottom"),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, GreenAccent)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = null,
+                    tint = GreenAccent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = t("loans.actions.register_person"),
+                    color = GreenAccent,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
     }
 
@@ -354,6 +497,8 @@ fun LoansView(
             note = state.noteInput,
             selectedSavingCategory = state.selectedSavingCategory,
             savingsBalances = if (isEditing) state.editSavingsBalances else state.savingsBalances,
+            availablePersons = state.persons,
+            selectedPersonId = state.selectedPersonId,
             creationPaymentMode = state.creationPaymentMode,
             singleDueDateInput = state.creationSingleDueDateInput,
             todayIso = state.todayIso,
@@ -361,6 +506,7 @@ fun LoansView(
             showDiscardConfirmation = isEditing && state.showDiscardEditLoanDialog,
             currency = currency,
             onPersonNameChange = loansViewModel::onPersonNameChange,
+            onPersonSelected = loansViewModel::onPersonSelected,
             onAmountLentChange = loansViewModel::onAmountLentChange,
             onAmountToReceiveChange = loansViewModel::onAmountToReceiveChange,
             onNoteChange = loansViewModel::onNoteChange,
@@ -496,6 +642,90 @@ fun LoansView(
             cancelButtonTestTag = "btn_cancel_delete_loan_payment"
         )
     }
+
+    if (state.showPersonFormDialog) {
+        LoanPersonFormDialog(
+            nameInput = state.personDialogNameInput,
+            isEditing = state.editingPerson != null,
+            errorMessage = state.personDialogErrorMessage,
+            onNameChange = loansViewModel::onPersonDialogNameChange,
+            onSaveClick = {
+                hideKeyboard(context, view, keyboardController, focusManager)
+                loansViewModel.savePerson()
+            },
+            onCloseClick = loansViewModel::closePersonDialog
+        )
+    }
+
+    if (state.personToDelete != null) {
+        DeleteRecordConfirmationDialog(
+            onConfirm = loansViewModel::confirmDeletePerson,
+            onDismiss = loansViewModel::dismissDeletePerson,
+            dialogTestTag = "dialog_delete_loan_person",
+            confirmButtonTestTag = "btn_confirm_delete_loan_person",
+            cancelButtonTestTag = "btn_cancel_delete_loan_person"
+        )
+    }
+}
+
+@Composable
+private fun LoanPersonSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    onClearClick: () -> Unit,
+    placeholder: String,
+    inputTestTag: String,
+    clearButtonTestTag: String
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        placeholder = {
+            Text(
+                text = placeholder,
+                color = TextSecondary,
+                fontSize = 14.sp
+            )
+        },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = null,
+                tint = TextSecondary,
+                modifier = Modifier.size(18.dp)
+            )
+        },
+        trailingIcon = {
+            if (value.isNotEmpty()) {
+                IconButton(
+                    onClick = onClearClick,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .testTag(clearButtonTestTag)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Clear",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        },
+        shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = TextPrimary,
+            unfocusedTextColor = TextPrimary,
+            focusedContainerColor = FieldBackground,
+            unfocusedContainerColor = FieldBackground,
+            focusedBorderColor = GreenAccent,
+            unfocusedBorderColor = BorderColor
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(inputTestTag)
+    )
 }
 
 @Composable

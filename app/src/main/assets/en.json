@@ -150,7 +150,7 @@
       "restore_dialog_title": "Restore this backup?",
       "restore_dialog_warning": "This action will replace all your current local data. Slide the button to confirm.",
       "restore_dialog_date_label": "Backup date",
-      "restore_dialog_summary": "%d periods · %d incomes · %d budgets · %d expenses · %d savings",
+      "restore_dialog_summary": "%d periods · %d incomes · %d budgets · %d expenses · %d savings · %d loans · %d people",
       "restore_dialog_cancel": "Cancel"
     },
     "languages": {
@@ -398,30 +398,46 @@
     },
     "tabs": {
       "pending": "Pending debts",
-      "history": "History"
+      "history": "History",
+      "persons": "People"
     },
     "summary": {
       "total_receivable": "Total receivable",
       "paid": "Paid",
       "total_lent": "Total lent",
-      "total_paid": "Total paid"
+      "total_paid": "Total paid",
+      "total_pending": "Receivable"
     },
     "section": {
       "pending_title": "Pending debts",
       "history_title": "Loan history",
+      "persons_title": "People",
       "count_singular": "loan",
       "count_plural": "loans",
       "record_singular": "record",
-      "record_plural": "records"
+      "record_plural": "records",
+      "person_singular": "person",
+      "person_plural": "people"
     },
     "empty": {
       "message": "You have no registered loans yet",
       "pending_message": "You have no pending debts",
-      "history_message": "You have no completed loans yet"
+      "pending_search_message": "No pending loans found for that search",
+      "history_message": "You have no completed loans yet",
+      "history_search_message": "No loans found for that search",
+      "persons_message": "You have no registered people yet"
+    },
+    "pending": {
+      "search_placeholder": "Enter name"
+    },
+    "history": {
+      "search_placeholder": "Search by person name"
     },
     "actions": {
       "register_loan": "Register loan",
-      "register_payment": "Record payment"
+      "register_payment": "Record payment",
+      "register_person": "Register person",
+      "search_by_person": "Search by person"
     },
     "card": {
       "personal_loan": "Personal loan",
@@ -456,6 +472,8 @@
       "title": "Register loan",
       "person_label": "Person",
       "person_placeholder": "e.g. Mary Smith",
+      "person_create_option": "Create \"%s\"",
+      "persons_empty_hint": "Type a name to register a new person",
       "amount_lent_label": "Amount lent",
       "amount_to_receive_label": "Amount to receive",
       "saving_source_label": "Source savings category (optional)",
@@ -530,6 +548,20 @@
       "remainder_due_date_label": "Date for remaining balance",
       "save_button": "Save payment"
     },
+    "persons": {
+      "no_loans": "No registered loans",
+      "loans_summary": "%d %s • %d %s",
+      "active_singular": "pending",
+      "active_plural": "pending",
+      "rename_option": "Rename person",
+      "delete_option": "Delete person",
+      "add_dialog_title": "Register person",
+      "edit_dialog_title": "Rename person",
+      "name_label": "Person name",
+      "name_placeholder": "e.g. Mary Smith",
+      "save_button": "Save person",
+      "edit_save_button": "Save changes"
+    },
     "messages": {
       "saved": "Loan registered successfully",
       "updated": "Loan updated successfully",
@@ -538,7 +570,10 @@
       "schedule_updated": "Payment schedule updated",
       "payment_saved": "Payment recorded successfully",
       "payment_updated": "Payment updated successfully",
-      "payment_deleted": "Payment deleted successfully"
+      "payment_deleted": "Payment deleted successfully",
+      "person_saved": "Person registered successfully",
+      "person_updated": "Person updated successfully",
+      "person_deleted": "Person deleted successfully"
     }
   }
 }

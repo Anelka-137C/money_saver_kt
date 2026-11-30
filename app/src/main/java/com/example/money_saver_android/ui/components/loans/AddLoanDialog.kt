@@ -10,16 +10,26 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -31,16 +41,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.money_saver_android.data.Currency
 import com.example.money_saver_android.data.defaultCurrencies
 import com.example.money_saver_android.domain.CurrencyFormatter
+import com.example.money_saver_android.domain.model.LoanPerson
+import com.example.money_saver_android.domain.model.matchesLoanPersonSearch
+import com.example.money_saver_android.domain.model.normalizeLoanPersonKey
+import com.example.money_saver_android.domain.model.normalizeLoanPersonName
 import com.example.money_saver_android.domain.usecase.SavingsCategoryBalance
 import com.example.money_saver_android.domain.usecase.formatLoanShortDate
 import com.example.money_saver_android.i18n.LocalI18nManager
@@ -63,6 +79,8 @@ fun AddLoanDialog(
     note: String,
     selectedSavingCategory: String,
     savingsBalances: List<SavingsCategoryBalance>,
+    availablePersons: List<LoanPerson> = emptyList(),
+    selectedPersonId: Long? = null,
     creationPaymentMode: LoanCreationPaymentMode = LoanCreationPaymentMode.NO_DATE,
     singleDueDateInput: String = "",
     todayIso: String = "",
@@ -70,6 +88,7 @@ fun AddLoanDialog(
     showDiscardConfirmation: Boolean = false,
     currency: Currency = defaultCurrencies.first(),
     onPersonNameChange: (String) -> Unit,
+    onPersonSelected: (LoanPerson) -> Unit = {},
     onAmountLentChange: (String) -> Unit,
     onAmountToReceiveChange: (String) -> Unit,
     onNoteChange: (String) -> Unit,
@@ -109,12 +128,14 @@ fun AddLoanDialog(
         onCloseClick = onCloseClick,
         modifier = modifier
     ) {
-        LoanTextField(
+        LoanPersonDropdownField(
             label = t("loans.add_dialog.person_label"),
             value = personName,
             placeholder = t("loans.add_dialog.person_placeholder"),
+            availablePersons = availablePersons,
+            selectedPersonId = selectedPersonId,
             onValueChange = onPersonNameChange,
-            testTag = "input_loan_person"
+            onPersonSelected = onPersonSelected
         )
 
         LoanAmountField(
@@ -302,6 +323,206 @@ private fun LoanCreationModeOption(
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
         )
+    }
+}
+
+@Composable
+private fun LoanPersonDropdownField(
+    label: String,
+    value: String,
+    placeholder: String,
+    availablePersons: List<LoanPerson>,
+    selectedPersonId: Long?,
+    onValueChange: (String) -> Unit,
+    onPersonSelected: (LoanPerson) -> Unit
+) {
+    var dropdownExpanded by remember { mutableStateOf(false) }
+    val cleanInput = normalizeLoanPersonName(value)
+    val inputKey = normalizeLoanPersonKey(value)
+    val filteredPersons = remember(availablePersons, value) {
+        availablePersons.filter { matchesLoanPersonSearch(it.name, value) }
+    }
+    val exactMatchExists = remember(availablePersons, inputKey) {
+        inputKey.isNotEmpty() && availablePersons.any { normalizeLoanPersonKey(it.name) == inputKey }
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(text = label, color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Spacer(modifier = Modifier.height(6.dp))
+        OutlinedTextField(
+            value = value,
+            onValueChange = { next ->
+                dropdownExpanded = true
+                onValueChange(next)
+            },
+            singleLine = true,
+            placeholder = { Text(text = placeholder, color = TextSecondary) },
+            trailingIcon = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (value.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                onValueChange("")
+                                dropdownExpanded = true
+                            },
+                            modifier = Modifier
+                                .size(28.dp)
+                                .testTag("btn_clear_loan_person")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { dropdownExpanded = !dropdownExpanded },
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("btn_toggle_loan_person_dropdown")
+                    ) {
+                        Icon(
+                            imageVector = if (dropdownExpanded) {
+                                Icons.Default.KeyboardArrowUp
+                            } else {
+                                Icons.Default.KeyboardArrowDown
+                            },
+                            contentDescription = null,
+                            tint = TextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            },
+            shape = RoundedCornerShape(12.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = TextPrimary,
+                unfocusedTextColor = TextPrimary,
+                focusedContainerColor = FieldBackground,
+                unfocusedContainerColor = FieldBackground,
+                focusedBorderColor = GreenAccent,
+                unfocusedBorderColor = BorderColor
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged { focusState ->
+                    if (focusState.isFocused) {
+                        dropdownExpanded = true
+                    }
+                }
+                .testTag("input_loan_person")
+        )
+
+        if (dropdownExpanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(FieldBackground)
+                    .border(1.dp, BorderColor, RoundedCornerShape(12.dp))
+                    .heightIn(max = 180.dp)
+                    .verticalScroll(rememberScrollState())
+                    .testTag("dropdown_loan_persons")
+            ) {
+                if (filteredPersons.isEmpty() && cleanInput.isEmpty()) {
+                    Text(
+                        text = t("loans.add_dialog.persons_empty_hint"),
+                        color = TextSecondary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                    )
+                } else {
+                    filteredPersons.forEachIndexed { index, person ->
+                        val isSelected = selectedPersonId == person.id ||
+                            (inputKey.isNotEmpty() && normalizeLoanPersonKey(person.name) == inputKey)
+                        if (index > 0) {
+                            HorizontalDivider(color = BorderColor.copy(alpha = 0.6f))
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(if (isSelected) GreenAccent.copy(alpha = 0.12f) else Color.Transparent)
+                                .clickable {
+                                    onPersonSelected(person)
+                                    dropdownExpanded = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("loan_person_option_${person.id}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(loanAvatarColor(person.name)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = buildPersonInitials(person.name),
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = person.name,
+                                color = if (isSelected) GreenAccent else TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = GreenAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (cleanInput.isNotEmpty() && !exactMatchExists) {
+                        if (filteredPersons.isNotEmpty()) {
+                            HorizontalDivider(color = BorderColor.copy(alpha = 0.6f))
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onValueChange(cleanInput)
+                                    dropdownExpanded = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 11.dp)
+                                .testTag("loan_person_option_create_new"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = null,
+                                tint = GreenAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = String.format(t("loans.add_dialog.person_create_option"), cleanInput),
+                                color = GreenAccent,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

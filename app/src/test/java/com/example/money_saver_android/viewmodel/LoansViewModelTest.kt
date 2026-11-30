@@ -666,4 +666,238 @@ class LoansViewModelTest {
         assertEquals(2, afterDeletePayment.activeLoans.size)
         assertFalse(afterDeletePayment.loans.single { it.id == settledId }.isSettled)
     }
+
+    @Test
+    fun historySearch_filtersLoansAndRecalculatesSummaryMetricsAndClearRestores() = runTest(testDispatcher) {
+        savingsRepo.savingsFlow.value = listOf(Saving(id = 1L, amount = 2000.0, category = "Viajes", periodId = 1L))
+        advanceUntilIdle()
+
+        val idMaria = loanRepo.insertLoan(
+            Loan(
+                personName = "María Castillo",
+                amountLent = 400.0,
+                amountToReceive = 450.0,
+                payments = listOf(
+                    com.example.money_saver_android.domain.model.LoanPayment(
+                        amount = 450.0,
+                        paidAt = "2026-11-20 10:00",
+                        savingCategory = "Viajes"
+                    )
+                )
+            )
+        )
+        val idCarlos = loanRepo.insertLoan(
+            Loan(
+                personName = "Carlos Ruiz",
+                amountLent = 600.0,
+                amountToReceive = 700.0,
+                payments = listOf(
+                    com.example.money_saver_android.domain.model.LoanPayment(
+                        amount = 700.0,
+                        paidAt = "2026-11-21 10:00",
+                        savingCategory = "Viajes"
+                    )
+                )
+            )
+        )
+        advanceUntilIdle()
+
+        viewModel.selectTab(LoansTab.HISTORY)
+        assertEquals(2, viewModel.uiState.value.filteredHistoryLoans.size)
+        assertEquals(1000.0, viewModel.uiState.value.historyTotalLent, 0.001)
+        assertEquals(1150.0, viewModel.uiState.value.historyTotalPaid, 0.001)
+
+        viewModel.onHistorySearchQueryChange("maria")
+        val filtered = viewModel.uiState.value
+        assertEquals(listOf(idMaria), filtered.filteredHistoryLoans.map { it.id })
+        assertEquals(400.0, filtered.historyTotalLent, 0.001)
+        assertEquals(450.0, filtered.historyTotalPaid, 0.001)
+
+        viewModel.onHistorySearchQueryChange("nadie")
+        assertTrue(viewModel.uiState.value.filteredHistoryLoans.isEmpty())
+        assertEquals(0.0, viewModel.uiState.value.historyTotalLent, 0.001)
+        assertEquals(0.0, viewModel.uiState.value.historyTotalPaid, 0.001)
+
+        viewModel.clearHistorySearch()
+        val restored = viewModel.uiState.value
+        assertEquals("", restored.historySearchQuery)
+        assertEquals(listOf(idCarlos, idMaria), restored.filteredHistoryLoans.map { it.id })
+        assertEquals(1000.0, restored.historyTotalLent, 0.001)
+        assertEquals(1150.0, restored.historyTotalPaid, 0.001)
+    }
+
+    @Test
+    fun personSelectionAndFreeTextInput_updatesSelectedPersonIdAndSavesLoan() = runTest(testDispatcher) {
+        val mariaId = loanRepo.insertPerson("María Castillo")
+        advanceUntilIdle()
+
+        viewModel.openCreateLoanDialog()
+        val maria = viewModel.uiState.value.persons.single()
+        viewModel.onPersonSelected(maria)
+        assertEquals(mariaId, viewModel.uiState.value.selectedPersonId)
+        assertEquals("María Castillo", viewModel.uiState.value.personNameInput)
+
+        // Typing a different name clears selectedPersonId
+        viewModel.onPersonNameChange("Nueva Persona")
+        assertNull(viewModel.uiState.value.selectedPersonId)
+
+        // Typing matching name (case-insensitive) re-links selectedPersonId
+        viewModel.onPersonNameChange("  maría castillo ")
+        assertEquals(mariaId, viewModel.uiState.value.selectedPersonId)
+
+        viewModel.onAmountLentChange("250")
+        viewModel.saveLoan()
+        advanceUntilIdle()
+
+        assertEquals(1, viewModel.uiState.value.loans.size)
+        assertEquals(mariaId, viewModel.uiState.value.loans.single().personId)
+        assertNull(viewModel.uiState.value.selectedPersonId)
+    }
+
+    @Test
+    fun personsTabCrudFlow_createRenameDuplicateErrorAndDeleteConstraints() = runTest(testDispatcher) {
+        viewModel.selectTab(LoansTab.PERSONS)
+        assertEquals(LoansTab.PERSONS, viewModel.uiState.value.selectedTab)
+
+        // Create person
+        viewModel.openCreatePersonDialog()
+        viewModel.onPersonDialogNameChange("Ana López")
+        viewModel.savePerson()
+        advanceUntilIdle()
+        assertEquals(LoansViewModel.MSG_PERSON_SAVED, viewModel.uiState.value.toastMessage)
+        assertFalse(viewModel.uiState.value.showPersonFormDialog)
+        assertEquals(1, viewModel.uiState.value.personSummaries.size)
+        viewModel.clearToastMessage()
+
+        // Duplicate rejection keeps dialog open with error
+        viewModel.openCreatePersonDialog()
+        viewModel.onPersonDialogNameChange("ana lópez")
+        viewModel.savePerson()
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.showPersonFormDialog)
+        assertNotNull(viewModel.uiState.value.personDialogErrorMessage)
+        viewModel.closePersonDialog()
+
+        // Rename person
+        val ana = viewModel.uiState.value.persons.single()
+        viewModel.openEditPersonDialog(ana)
+        viewModel.onPersonDialogNameChange("Ana Gómez")
+        viewModel.savePerson()
+        advanceUntilIdle()
+        assertEquals(LoansViewModel.MSG_PERSON_UPDATED, viewModel.uiState.value.toastMessage)
+        assertEquals("Ana Gómez", viewModel.uiState.value.persons.single().name)
+
+        // Link a loan -> deleting must fail and show banner error
+        loanRepo.insertLoan(Loan(personId = ana.id, personName = "Ana Gómez", amountLent = 300.0, amountToReceive = 350.0))
+        advanceUntilIdle()
+        val summaryWithLoan = viewModel.uiState.value.personSummaries.single()
+        assertEquals(300.0, viewModel.uiState.value.personsTotalLent, 0.001)
+        assertEquals(350.0, viewModel.uiState.value.personsTotalPending, 0.001)
+
+        viewModel.requestDeletePerson(summaryWithLoan)
+        viewModel.confirmDeletePerson()
+        advanceUntilIdle()
+        assertNotNull(viewModel.uiState.value.errorMessage)
+        assertEquals(1, viewModel.uiState.value.persons.size)
+
+        // Unlinked person can be deleted
+        val tempId = loanRepo.insertPerson("Temporal")
+        advanceUntilIdle()
+        val tempSummary = viewModel.uiState.value.personSummaries.single { it.person.id == tempId }
+        viewModel.requestDeletePerson(tempSummary)
+        viewModel.confirmDeletePerson()
+        advanceUntilIdle()
+        assertEquals(LoansViewModel.MSG_PERSON_DELETED, viewModel.uiState.value.toastMessage)
+        assertEquals(listOf("Ana Gómez"), viewModel.uiState.value.persons.map { it.name })
+    }
+
+    @Test
+    fun pendingSearch_toggleFilterRecalculatesTotalsUpdatesReactivelyAndRestoresOnClose() = runTest(testDispatcher) {
+        savingsRepo.savingsFlow.value = listOf(Saving(id = 1L, amount = 2000.0, category = "Viajes", periodId = 1L))
+        advanceUntilIdle()
+
+        val idMaria = loanRepo.insertLoan(
+            Loan(
+                personName = "María Castillo",
+                amountLent = 400.0,
+                amountToReceive = 500.0,
+                payments = listOf(
+                    com.example.money_saver_android.domain.model.LoanPayment(
+                        amount = 100.0,
+                        paidAt = "2026-11-20 10:00",
+                        savingCategory = "Viajes"
+                    )
+                )
+            )
+        )
+        val idCarlos = loanRepo.insertLoan(
+            Loan(
+                personName = "Carlos Ruiz",
+                amountLent = 600.0,
+                amountToReceive = 700.0,
+                payments = listOf(
+                    com.example.money_saver_android.domain.model.LoanPayment(
+                        amount = 200.0,
+                        paidAt = "2026-11-21 10:00",
+                        savingCategory = "Viajes"
+                    )
+                )
+            )
+        )
+        advanceUntilIdle()
+
+        val initial = viewModel.uiState.value
+        assertFalse(initial.isPendingSearchVisible)
+        assertEquals(listOf(idCarlos, idMaria), initial.filteredActiveLoans.map { it.id })
+        assertEquals(900.0, initial.totalReceivable, 0.001)
+        assertEquals(300.0, initial.totalPaid, 0.001)
+
+        // Toggle open without query keeps full totals
+        viewModel.togglePendingSearch()
+        assertTrue(viewModel.uiState.value.isPendingSearchVisible)
+        assertEquals(900.0, viewModel.uiState.value.totalReceivable, 0.001)
+
+        // Filter by "maria" -> only María's totals
+        viewModel.onPendingSearchQueryChange("maria")
+        val filtered = viewModel.uiState.value
+        assertEquals(listOf(idMaria), filtered.filteredActiveLoans.map { it.id })
+        assertEquals(400.0, filtered.totalReceivable, 0.001)
+        assertEquals(100.0, filtered.totalPaid, 0.001)
+
+        // Record payment on María while search is active -> filtered totals update reactively
+        val mariaLoan = filtered.filteredActiveLoans.single()
+        viewModel.openPaymentDialog(mariaLoan)
+        viewModel.onPaymentAmountChange("50")
+        viewModel.onPaymentSavingCategorySelected("Viajes")
+        viewModel.saveLoanPayment()
+        advanceUntilIdle()
+
+        val afterPayment = viewModel.uiState.value
+        assertEquals(listOf(idMaria), afterPayment.filteredActiveLoans.map { it.id })
+        assertEquals(350.0, afterPayment.totalReceivable, 0.001)
+        assertEquals(150.0, afterPayment.totalPaid, 0.001)
+
+        // Clear search keeps box open and restores full totals
+        viewModel.clearPendingSearch()
+        val afterClear = viewModel.uiState.value
+        assertTrue(afterClear.isPendingSearchVisible)
+        assertEquals("", afterClear.pendingSearchQuery)
+        assertEquals(2, afterClear.filteredActiveLoans.size)
+        assertEquals(850.0, afterClear.totalReceivable, 0.001)
+        assertEquals(350.0, afterClear.totalPaid, 0.001)
+
+        // Re-apply non-matching query, then toggle off -> closes box, clears query, restores full totals
+        viewModel.onPendingSearchQueryChange("nadie")
+        assertTrue(viewModel.uiState.value.filteredActiveLoans.isEmpty())
+        assertEquals(0.0, viewModel.uiState.value.totalReceivable, 0.001)
+        assertEquals(0.0, viewModel.uiState.value.totalPaid, 0.001)
+
+        viewModel.togglePendingSearch()
+        val closed = viewModel.uiState.value
+        assertFalse(closed.isPendingSearchVisible)
+        assertEquals("", closed.pendingSearchQuery)
+        assertEquals(2, closed.filteredActiveLoans.size)
+        assertEquals(850.0, closed.totalReceivable, 0.001)
+        assertEquals(350.0, closed.totalPaid, 0.001)
+    }
 }

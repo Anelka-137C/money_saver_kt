@@ -24,8 +24,8 @@ import com.example.money_saver_android.viewmodel.SettingsViewModel
 enum class AppTab {
     INCOMES,
     LOANS,
-    SETTINGS,
-    PERIOD
+    PERIOD,
+    SETTINGS
 }
 
 @Composable

@@ -12,6 +12,10 @@ import com.example.money_saver_android.domain.model.Expense
 import com.example.money_saver_android.domain.model.ExpenseFundingSource
 import com.example.money_saver_android.domain.model.FinancialPeriod
 import com.example.money_saver_android.domain.model.Income
+import com.example.money_saver_android.domain.model.Loan
+import com.example.money_saver_android.domain.model.LoanInstallment
+import com.example.money_saver_android.domain.model.LoanPayment
+import com.example.money_saver_android.domain.model.LoanPerson
 import com.example.money_saver_android.domain.model.Saving
 import com.example.money_saver_android.domain.usecase.BackupResult
 import com.example.money_saver_android.domain.usecase.BackupUseCase
@@ -38,6 +42,7 @@ class BackupUseCaseTest {
     private lateinit var expenseRepo: FakeExpenseRepository
     private lateinit var expenseCatRepo: FakeCategoryRepoForVm
     private lateinit var savingsRepo: FakeSavingsRepository
+    private lateinit var loanRepo: FakeLoanRepository
     private lateinit var backupPrefs: FakeBackupPreferenceRepository
     private var currentNow = 1_764_100_000_000L
 
@@ -51,6 +56,7 @@ class BackupUseCaseTest {
         expenseRepo = FakeExpenseRepository()
         expenseCatRepo = FakeCategoryRepoForVm()
         savingsRepo = FakeSavingsRepository()
+        loanRepo = FakeLoanRepository()
         backupPrefs = FakeBackupPreferenceRepository()
     }
 
@@ -70,7 +76,8 @@ class BackupUseCaseTest {
             override fun saveCurrency(currencyCode: String) {}
         },
         backupPreferenceRepository = backupPrefs,
-        nowProvider = { currentNow }
+        nowProvider = { currentNow },
+        loanRepository = loanRepo
     )
 
     @Test
@@ -84,6 +91,23 @@ class BackupUseCaseTest {
         expenseCatRepo.insertCategory(Category("Alimentación", "🍔", "#E74A3B", emptyList()))
         expenseRepo.insertExpense(
             Expense(1L, 120.0, "2026-11-10", "Cena", "Alimentación", "", 1L, 1L, "Hogar", ExpenseFundingSource.BUDGET, "")
+        )
+        loanRepo.insertPerson("Ana Sin Préstamo")
+        loanRepo.insertLoan(
+            Loan(
+                personName = "María Castillo",
+                amountLent = 400.0,
+                amountToReceive = 450.0,
+                note = "Moto",
+                savingCategory = "Viajes",
+                isReactivated = true,
+                installments = listOf(
+                    LoanInstallment(dueDate = "2026-12-01", expectedAmount = 450.0, paymentAmount = 150.0)
+                ),
+                payments = listOf(
+                    LoanPayment(amount = 150.0, paidAt = "2026-11-20 10:00", savingCategory = "Viajes", installmentId = 1L)
+                )
+            )
         )
 
         var writtenJson = ""
@@ -102,6 +126,8 @@ class BackupUseCaseTest {
         assertEquals(1, root.getJSONArray("budgets").length())
         assertEquals(1, root.getJSONArray("expenses").length())
         assertEquals(1, root.getJSONArray("savings").length())
+        assertEquals(2, root.getJSONArray("loanPersons").length())
+        assertEquals(1, root.getJSONArray("loans").length())
         assertEquals(1, root.getJSONObject("categories").getJSONArray("incomes").length())
         assertEquals(1, root.getJSONObject("categories").getJSONArray("budget").length())
         assertEquals(1, root.getJSONObject("categories").getJSONArray("savings").length())
@@ -135,6 +161,23 @@ class BackupUseCaseTest {
         expenseRepo.insertExpense(
             Expense(1L, 120.0, "2026-11-10", "Cena", "Alimentación", "", 1L, 1L, "Hogar", ExpenseFundingSource.BUDGET, "")
         )
+        loanRepo.insertPerson("Ana Sin Préstamo")
+        loanRepo.insertLoan(
+            Loan(
+                personName = "María Castillo",
+                amountLent = 400.0,
+                amountToReceive = 450.0,
+                note = "Moto",
+                savingCategory = "Viajes",
+                isReactivated = true,
+                installments = listOf(
+                    LoanInstallment(dueDate = "2026-12-01", expectedAmount = 450.0, paymentAmount = 150.0)
+                ),
+                payments = listOf(
+                    LoanPayment(amount = 150.0, paidAt = "2026-11-20 10:00", savingCategory = "Viajes", installmentId = 1L)
+                )
+            )
+        )
 
         val json = createUseCase().buildBackupJson(exportedAtMillis = 1_764_200_000_000L)
 
@@ -143,6 +186,8 @@ class BackupUseCaseTest {
         var restoredBudgets = 0
         var restoredExpenses = 0
         var restoredSavings = 0
+        var restoredLoanPersons = 0
+        var restoredLoans = 0
         val targetUseCase = BackupUseCase(
             periodRepository = object : com.example.money_saver_android.data.repository.FinancialPeriodRepository by periodRepo {
                 override suspend fun replaceAllPeriods(periods: List<FinancialPeriod>) { restoredPeriods = periods.size }
@@ -171,13 +216,24 @@ class BackupUseCaseTest {
                 override fun getCurrency(): String = savedCurrency
                 override fun saveCurrency(currencyCode: String) { savedCurrency = currencyCode }
             },
-            backupPreferenceRepository = backupPrefs
+            backupPreferenceRepository = backupPrefs,
+            loanRepository = object : com.example.money_saver_android.data.repository.LoanRepository by loanRepo {
+                override suspend fun replaceAllLoansAndPersons(persons: List<LoanPerson>, loans: List<Loan>) {
+                    restoredLoanPersons = persons.size
+                    restoredLoans = loans.size
+                }
+            }
         )
 
         val parsed = targetUseCase.parseBackupJson(json)
         assertTrue(parsed is RestoreParseResult.Valid)
         val snapshot = (parsed as RestoreParseResult.Valid).snapshot
         assertEquals(1_764_200_000_000L, snapshot.exportedAtMillis)
+        assertEquals(2, snapshot.loanPersons.size)
+        assertEquals(1, snapshot.loans.size)
+        assertTrue(snapshot.loans.single().isReactivated)
+        assertEquals(1, snapshot.loans.single().installments.size)
+        assertEquals(1, snapshot.loans.single().payments.size)
 
         savedLanguage = "en"
         savedCurrency = "COP"
@@ -188,10 +244,40 @@ class BackupUseCaseTest {
         assertEquals(1, restoredBudgets)
         assertEquals(1, restoredExpenses)
         assertEquals(1, restoredSavings)
+        assertEquals(2, restoredLoanPersons)
+        assertEquals(1, restoredLoans)
         assertEquals("es", savedLanguage)
         assertEquals("USD", savedCurrency)
         // lastBackupTimestamp MUST NOT change on restore
         assertEquals(existingUploadTimestamp, backupPrefs.getLastBackupTimestamp())
+    }
+
+    @Test
+    fun parseBackupJson_supportsLegacySchemaV1WithoutLoansFields() {
+        val legacyJson = """
+            {
+              "schemaVersion": 1,
+              "exportedAtMillis": 1764200000000,
+              "preferences": { "language": "es", "currency": "USD" },
+              "periods": [],
+              "incomes": [],
+              "budgets": [],
+              "expenses": [],
+              "savings": [],
+              "categories": {
+                "incomes": [],
+                "budget": [],
+                "expenses": [],
+                "savings": []
+              }
+            }
+        """.trimIndent()
+
+        val parsed = createUseCase().parseBackupJson(legacyJson)
+        assertTrue(parsed is RestoreParseResult.Valid)
+        val snapshot = (parsed as RestoreParseResult.Valid).snapshot
+        assertTrue(snapshot.loanPersons.isEmpty())
+        assertTrue(snapshot.loans.isEmpty())
     }
 
     @Test

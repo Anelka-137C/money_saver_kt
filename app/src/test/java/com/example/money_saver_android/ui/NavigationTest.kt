@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -389,8 +390,16 @@ class NavigationTest {
         composeTestRule.onNodeWithTag("floating_bottom_nav").assertIsDisplayed()
         composeTestRule.onNodeWithTag("tab_incomes").assertIsDisplayed().assertIsNotSelected()
         composeTestRule.onNodeWithTag("tab_loans").assertIsDisplayed().assertIsNotSelected()
-        composeTestRule.onNodeWithTag("tab_settings").assertIsDisplayed().assertIsNotSelected()
         composeTestRule.onNodeWithTag("tab_period").assertIsDisplayed().assertIsSelected()
+        composeTestRule.onNodeWithTag("tab_settings").assertIsDisplayed().assertIsNotSelected()
+
+        val incomesBounds = composeTestRule.onNodeWithTag("tab_incomes").getUnclippedBoundsInRoot()
+        val loansBounds = composeTestRule.onNodeWithTag("tab_loans").getUnclippedBoundsInRoot()
+        val periodBounds = composeTestRule.onNodeWithTag("tab_period").getUnclippedBoundsInRoot()
+        val settingsBounds = composeTestRule.onNodeWithTag("tab_settings").getUnclippedBoundsInRoot()
+        org.junit.Assert.assertTrue(incomesBounds.right <= loansBounds.left)
+        org.junit.Assert.assertTrue(loansBounds.right <= periodBounds.left)
+        org.junit.Assert.assertTrue(periodBounds.right <= settingsBounds.left)
 
         // Locked Contabilidad tab does not become selected on click
         composeTestRule.onNodeWithTag("tab_incomes").performClick()

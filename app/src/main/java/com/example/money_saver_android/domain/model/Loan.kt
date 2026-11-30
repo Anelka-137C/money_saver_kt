@@ -2,6 +2,7 @@ package com.example.money_saver_android.domain.model
 
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.text.Normalizer
 import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -10,6 +11,68 @@ import java.util.TimeZone
 private val LOAN_ISO_DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
 private val LOAN_ISO_DATE_TIME_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}$")
 private val WHITESPACE_COLLAPSE_REGEX = Regex("\\s+")
+private val DIACRITICS_REGEX = Regex("\\p{Mn}+")
+
+/**
+ * Normalizes a person's display name by trimming Unicode whitespace and collapsing
+ * internal Unicode whitespace runs to a single space.
+ */
+fun normalizeLoanPersonName(raw: String): String {
+    val trimmed = raw.trim { it.isWhitespace() }
+    if (trimmed.isEmpty()) return ""
+    return buildString(trimmed.length) {
+        var inSpace = false
+        for (ch in trimmed) {
+            if (ch.isWhitespace()) {
+                if (!inSpace) {
+                    append(' ')
+                    inSpace = true
+                }
+            } else {
+                append(ch)
+                inSpace = false
+            }
+        }
+    }
+}
+
+/**
+ * Returns the canonical uniqueness key for a person's name (Unicode-trimmed and lowercase).
+ */
+fun normalizeLoanPersonKey(raw: String): String =
+    normalizeLoanPersonName(raw).lowercase(Locale.ROOT)
+
+private fun foldLoanPersonForSearch(raw: String): String {
+    val normalized = normalizeLoanPersonName(raw)
+    if (normalized.isEmpty()) return ""
+    val decomposed = Normalizer.normalize(normalized, Normalizer.Form.NFD)
+    return DIACRITICS_REGEX.replace(decomposed, "").lowercase(Locale.ROOT)
+}
+
+/**
+ * Case-insensitive and diacritic-insensitive substring match for person names.
+ */
+fun matchesLoanPersonSearch(name: String, query: String): Boolean {
+    val foldedQuery = foldLoanPersonForSearch(query)
+    if (foldedQuery.isEmpty()) return true
+    return foldLoanPersonForSearch(name).contains(foldedQuery)
+}
+
+data class LoanPerson(
+    val id: Long = 0,
+    val name: String
+)
+
+data class LoanPersonSummary(
+    val person: LoanPerson,
+    val totalLent: Double,
+    val totalToReceive: Double,
+    val totalPaid: Double,
+    val totalPending: Double,
+    val activeLoansCount: Int,
+    val completedLoansCount: Int,
+    val totalLoansCount: Int
+)
 
 internal fun normalizeLoanPaymentDateTime(raw: String): String =
     raw.trim { it.isWhitespace() }.replace(WHITESPACE_COLLAPSE_REGEX, " ")
@@ -111,7 +174,8 @@ data class Loan(
     val savingCategory: String = "",
     val installments: List<LoanInstallment> = emptyList(),
     val payments: List<LoanPayment> = emptyList(),
-    val isReactivated: Boolean = false
+    val isReactivated: Boolean = false,
+    val personId: Long = 0
 ) {
     private val paidDecimal: BigDecimal
         get() = payments

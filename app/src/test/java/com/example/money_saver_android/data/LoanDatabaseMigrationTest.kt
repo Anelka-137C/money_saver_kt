@@ -1,8 +1,12 @@
 package com.example.money_saver_android.data
 
 import android.content.Context
+import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import com.example.money_saver_android.data.local.LoansDatabase
 import com.example.money_saver_android.data.repository.RoomLoanRepository
 import com.example.money_saver_android.domain.model.Loan
@@ -54,7 +58,8 @@ class LoanDatabaseMigrationTest {
                 LoansDatabase.MIGRATION_1_2,
                 LoansDatabase.MIGRATION_2_3,
                 LoansDatabase.MIGRATION_3_4,
-                LoansDatabase.MIGRATION_4_5
+                LoansDatabase.MIGRATION_4_5,
+                LoansDatabase.MIGRATION_5_6
             )
             .allowMainThreadQueries()
             .build()
@@ -155,7 +160,8 @@ class LoanDatabaseMigrationTest {
             .addMigrations(
                 LoansDatabase.MIGRATION_2_3,
                 LoansDatabase.MIGRATION_3_4,
-                LoansDatabase.MIGRATION_4_5
+                LoansDatabase.MIGRATION_4_5,
+                LoansDatabase.MIGRATION_5_6
             )
             .allowMainThreadQueries()
             .build()
@@ -255,7 +261,11 @@ class LoanDatabaseMigrationTest {
         v3Db.close()
 
         val roomDb = Room.databaseBuilder(context, LoansDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(LoansDatabase.MIGRATION_3_4, LoansDatabase.MIGRATION_4_5)
+            .addMigrations(
+                LoansDatabase.MIGRATION_3_4,
+                LoansDatabase.MIGRATION_4_5,
+                LoansDatabase.MIGRATION_5_6
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -347,7 +357,10 @@ class LoanDatabaseMigrationTest {
         v4Db.close()
 
         val roomDb = Room.databaseBuilder(context, LoansDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(LoansDatabase.MIGRATION_4_5)
+            .addMigrations(
+                LoansDatabase.MIGRATION_4_5,
+                LoansDatabase.MIGRATION_5_6
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -368,6 +381,163 @@ class LoanDatabaseMigrationTest {
             val afterDeletePayment = repo.getAllLoans().first().single()
             assertFalse(afterDeletePayment.isReactivated)
             assertFalse(afterDeletePayment.isInHistory)
+        } finally {
+            roomDb.close()
+            dbFile.delete()
+        }
+    }
+
+    @Test
+    fun migration5To6_normalizesPersonsDeduplicatesAndPreservesInstallmentsAndPaymentsWithFkOn() = runBlocking {
+        val context: Context = RuntimeEnvironment.getApplication()
+        val dbFile = File(context.cacheDir, "test_loans_migration_v5_v6_${System.nanoTime()}.db")
+        if (dbFile.exists()) dbFile.delete()
+
+        val v5Db = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        v5Db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `loans` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `personName` TEXT NOT NULL,
+                `amountLent` REAL NOT NULL,
+                `amountToReceive` REAL NOT NULL,
+                `note` TEXT NOT NULL,
+                `savingCategory` TEXT,
+                `isReactivated` INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        v5Db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `loan_installments` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `loanId` INTEGER NOT NULL,
+                `dueDate` TEXT NOT NULL,
+                `expectedAmount` REAL NOT NULL,
+                `paymentAmount` REAL NOT NULL DEFAULT 0.0,
+                FOREIGN KEY(`loanId`) REFERENCES `loans`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        v5Db.execSQL("CREATE INDEX IF NOT EXISTS `index_loan_installments_loanId` ON `loan_installments` (`loanId`)")
+        v5Db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `loan_payments` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `loanId` INTEGER NOT NULL,
+                `amount` REAL NOT NULL,
+                `paidAt` TEXT NOT NULL,
+                `savingCategory` TEXT NOT NULL,
+                `installmentId` INTEGER DEFAULT NULL,
+                FOREIGN KEY(`loanId`) REFERENCES `loans`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        v5Db.execSQL("CREATE INDEX IF NOT EXISTS `index_loan_payments_loanId` ON `loan_payments` (`loanId`)")
+        v5Db.execSQL(
+            "INSERT INTO `loans` (`id`, `personName`, `amountLent`, `amountToReceive`, `note`, `savingCategory`, `isReactivated`) " +
+                "VALUES (1, 'María Castillo', 1000.0, 1100.0, 'Viaje', 'Emergencias', 0)"
+        )
+        v5Db.execSQL(
+            "INSERT INTO `loans` (`id`, `personName`, `amountLent`, `amountToReceive`, `note`, `savingCategory`, `isReactivated`) " +
+                "VALUES (2, '  maría   castillo ', 500.0, 500.0, 'Renta', NULL, 1)"
+        )
+        v5Db.execSQL(
+            "INSERT INTO `loans` (`id`, `personName`, `amountLent`, `amountToReceive`, `note`, `savingCategory`, `isReactivated`) " +
+                "VALUES (3, 'Juan Pérez', 200.0, 220.0, '', 'Emergencias', 0)"
+        )
+        v5Db.execSQL(
+            "INSERT INTO `loan_installments` (`id`, `loanId`, `dueDate`, `expectedAmount`, `paymentAmount`) " +
+                "VALUES (10, 1, '2026-12-01', 600.0, 600.0), (11, 1, '2026-12-20', 500.0, 0.0)"
+        )
+        v5Db.execSQL(
+            "INSERT INTO `loan_payments` (`id`, `loanId`, `amount`, `paidAt`, `savingCategory`, `installmentId`) " +
+                "VALUES (20, 1, 600.0, '2026-11-26 10:00', 'Emergencias', 10), (21, 2, 500.0, '2026-11-27 11:00', 'Emergencias', NULL)"
+        )
+        v5Db.version = 5
+        v5Db.close()
+
+        // Force PRAGMA foreign_keys = ON before migration runs (worst-case ON DELETE CASCADE scenario)
+        val fkEnabledFactory = SupportSQLiteOpenHelper.Factory { config ->
+            val wrappedCallback = object : SupportSQLiteOpenHelper.Callback(config.callback.version) {
+                override fun onConfigure(db: SupportSQLiteDatabase) {
+                    db.setForeignKeyConstraintsEnabled(true)
+                    config.callback.onConfigure(db)
+                }
+
+                override fun onCreate(db: SupportSQLiteDatabase) = config.callback.onCreate(db)
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) =
+                    config.callback.onUpgrade(db, oldVersion, newVersion)
+                override fun onDowngrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) =
+                    config.callback.onDowngrade(db, oldVersion, newVersion)
+                override fun onOpen(db: SupportSQLiteDatabase) = config.callback.onOpen(db)
+            }
+            FrameworkSQLiteOpenHelperFactory().create(
+                SupportSQLiteOpenHelper.Configuration.builder(config.context)
+                    .name(config.name)
+                    .callback(wrappedCallback)
+                    .build()
+            )
+        }
+
+        val roomDb = Room.databaseBuilder(context, LoansDatabase::class.java, dbFile.absolutePath)
+            .openHelperFactory(fkEnabledFactory)
+            .addMigrations(LoansDatabase.MIGRATION_5_6)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val dao = roomDb.loanDao()
+            val repo = RoomLoanRepository(dao)
+
+            val persons = repo.getAllPersons().first()
+            assertEquals(2, persons.size)
+            val maria = persons.single { it.name == "María Castillo" }
+            val juan = persons.single { it.name == "Juan Pérez" }
+
+            val loans = repo.getAllLoans().first()
+            assertEquals(3, loans.size)
+            val loan1 = loans.single { it.id == 1L }
+            val loan2 = loans.single { it.id == 2L }
+            val loan3 = loans.single { it.id == 3L }
+
+            assertEquals(maria.id, loan1.personId)
+            assertEquals("María Castillo", loan1.personName)
+            assertEquals(2, loan1.installments.size)
+            assertEquals(1, loan1.payments.size)
+            assertEquals(10L, loan1.payments.single().installmentId)
+            assertEquals(600.0, loan1.installments.single { it.id == 10L }.paymentAmount, 0.001)
+
+            assertEquals(maria.id, loan2.personId)
+            assertEquals("María Castillo", loan2.personName)
+            assertTrue(loan2.isReactivated)
+            assertEquals(1, loan2.payments.size)
+            assertEquals(21L, loan2.payments.single().id)
+
+            assertEquals(juan.id, loan3.personId)
+            assertEquals("Juan Pérez", loan3.personName)
+
+            // Renaming person updates all linked loans automatically
+            repo.updatePerson(maria.copy(name = "María Gómez"))
+            val loansAfterRename = repo.getAllLoans().first()
+            assertEquals("María Gómez", loansAfterRename.single { it.id == 1L }.personName)
+            assertEquals("María Gómez", loansAfterRename.single { it.id == 2L }.personName)
+            assertEquals("Juan Pérez", loansAfterRename.single { it.id == 3L }.personName)
+
+            // ForeignKey.RESTRICT prevents deleting a person with loans
+            var constraintThrown = false
+            try {
+                dao.deletePersonById(maria.id)
+            } catch (_: SQLiteConstraintException) {
+                constraintThrown = true
+            }
+            assertTrue("Deleting person with linked loans must violate FK RESTRICT", constraintThrown)
+
+            // Creating and deleting an unlinked person succeeds
+            val tempPersonId = repo.insertPerson("Persona Temporal")
+            assertEquals(0, repo.countLoansForPerson(tempPersonId))
+            repo.deletePerson(tempPersonId)
+            assertEquals(2, repo.getAllPersons().first().size)
         } finally {
             roomDb.close()
             dbFile.delete()

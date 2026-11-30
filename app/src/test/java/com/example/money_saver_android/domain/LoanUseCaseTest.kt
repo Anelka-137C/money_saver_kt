@@ -12,7 +12,10 @@ import com.example.money_saver_android.domain.model.Income
 import com.example.money_saver_android.domain.model.Loan
 import com.example.money_saver_android.domain.model.LoanInstallment
 import com.example.money_saver_android.domain.model.LoanPayment
+import com.example.money_saver_android.domain.model.LoanPerson
 import com.example.money_saver_android.domain.model.Saving
+import com.example.money_saver_android.domain.model.normalizeLoanPersonKey
+import com.example.money_saver_android.domain.model.normalizeLoanPersonName
 import com.example.money_saver_android.domain.usecase.ExpenseResult
 import com.example.money_saver_android.domain.usecase.ExpenseUseCase
 import com.example.money_saver_android.domain.usecase.LoanInstallmentInput
@@ -40,30 +43,102 @@ import org.junit.Test
 
 class FakeLoanRepository : LoanRepository {
     val loansFlow = MutableStateFlow<List<Loan>>(emptyList())
+    val personsFlow = MutableStateFlow<List<LoanPerson>>(emptyList())
     private var nextInstallmentId = 1L
     private var nextPaymentId = 1L
+    private var nextPersonId = 1L
+
+    private fun sortPersons(list: List<LoanPerson>): List<LoanPerson> =
+        list.sortedWith(compareBy<LoanPerson> { it.name.lowercase(java.util.Locale.ROOT) }.thenBy { it.id })
+
+    private fun resolveOrCreatePerson(preferredPersonId: Long, rawName: String): LoanPerson {
+        val cleanName = normalizeLoanPersonName(rawName)
+        val key = normalizeLoanPersonKey(cleanName)
+        if (preferredPersonId > 0L) {
+            val preferred = personsFlow.value.find {
+                it.id == preferredPersonId && normalizeLoanPersonKey(it.name) == key
+            }
+            if (preferred != null) return preferred
+        }
+        val existing = personsFlow.value.find { normalizeLoanPersonKey(it.name) == key }
+        if (existing != null) return existing
+        val created = LoanPerson(id = nextPersonId++, name = cleanName)
+        personsFlow.value = sortPersons(personsFlow.value + created)
+        return created
+    }
 
     override fun getAllLoans(): Flow<List<Loan>> = loansFlow
 
+    override fun getAllPersons(): Flow<List<LoanPerson>> = personsFlow
+
+    override suspend fun insertPerson(name: String): Long {
+        val cleanName = normalizeLoanPersonName(name)
+        val key = normalizeLoanPersonKey(cleanName)
+        if (personsFlow.value.any { normalizeLoanPersonKey(it.name) == key }) {
+            throw IllegalStateException("Duplicate person: $cleanName")
+        }
+        val created = LoanPerson(id = nextPersonId++, name = cleanName)
+        personsFlow.value = sortPersons(personsFlow.value + created)
+        return created.id
+    }
+
+    override suspend fun updatePerson(person: LoanPerson) {
+        val cleanName = normalizeLoanPersonName(person.name)
+        val key = normalizeLoanPersonKey(cleanName)
+        if (personsFlow.value.any { it.id != person.id && normalizeLoanPersonKey(it.name) == key }) {
+            throw IllegalStateException("Duplicate person: $cleanName")
+        }
+        val updated = person.copy(name = cleanName)
+        personsFlow.value = sortPersons(personsFlow.value.map { if (it.id == person.id) updated else it })
+        loansFlow.value = loansFlow.value.map { loan ->
+            if (loan.personId == person.id) loan.copy(personName = cleanName) else loan
+        }
+    }
+
+    override suspend fun deletePerson(personId: Long) {
+        if (loansFlow.value.any { it.personId == personId }) {
+            throw IllegalStateException("Cannot delete person with linked loans")
+        }
+        personsFlow.value = personsFlow.value.filterNot { it.id == personId }
+    }
+
+    override suspend fun countLoansForPerson(personId: Long): Int =
+        loansFlow.value.count { it.personId == personId }
+
     override suspend fun insertLoan(loan: Loan): Long {
         val id = (loansFlow.value.maxOfOrNull { it.id } ?: 0L) + 1L
+        val person = resolveOrCreatePerson(loan.personId, loan.personName)
         val savedInstallments = loan.installments
             .map { it.copy(id = nextInstallmentId++, loanId = id) }
             .sortedWith(compareBy({ it.dueDate }, { it.id }))
         val savedPayments = loan.payments
             .map { it.copy(id = nextPaymentId++, loanId = id) }
             .sortedWith(compareBy({ it.paidAt }, { it.id }))
-        loansFlow.value = listOf(loan.copy(id = id, installments = savedInstallments, payments = savedPayments)) + loansFlow.value
+        loansFlow.value = listOf(
+            loan.copy(
+                id = id,
+                personId = person.id,
+                personName = person.name,
+                installments = savedInstallments,
+                payments = savedPayments
+            )
+        ) + loansFlow.value
         return id
     }
 
     override suspend fun updateLoan(loan: Loan) {
+        val person = resolveOrCreatePerson(loan.personId, loan.personName)
         val savedInstallments = loan.installments
             .map { it.copy(id = nextInstallmentId++, loanId = loan.id) }
             .sortedWith(compareBy({ it.dueDate }, { it.id }))
         loansFlow.value = loansFlow.value.map { existing ->
             if (existing.id == loan.id) {
-                loan.copy(installments = savedInstallments, payments = existing.payments)
+                loan.copy(
+                    personId = person.id,
+                    personName = person.name,
+                    installments = savedInstallments,
+                    payments = existing.payments
+                )
             } else {
                 existing
             }
@@ -168,6 +243,18 @@ class FakeLoanRepository : LoanRepository {
             }
             loan.copy(savingCategory = updatedLoanCat, payments = updatedPayments)
         }
+    }
+
+    override suspend fun replaceAllLoansAndPersons(persons: List<LoanPerson>, loans: List<Loan>) {
+        personsFlow.value = sortPersons(persons)
+        nextPersonId = (persons.maxOfOrNull { it.id } ?: 0L) + 1L
+        val resolvedLoans = loans.map { loan ->
+            val person = resolveOrCreatePerson(loan.personId, loan.personName)
+            loan.copy(personId = person.id, personName = person.name)
+        }
+        loansFlow.value = resolvedLoans
+        nextInstallmentId = (resolvedLoans.flatMap { it.installments }.maxOfOrNull { it.id } ?: 0L) + 1L
+        nextPaymentId = (resolvedLoans.flatMap { it.payments }.maxOfOrNull { it.id } ?: 0L) + 1L
     }
 }
 
@@ -1033,5 +1120,166 @@ class LoanUseCaseTest {
         assertFalse(afterPaymentReduced.isReactivated)
         assertFalse(afterPaymentReduced.isInHistory)
         assertEquals(30.0, afterPaymentReduced.pendingAmount, 0.001)
+    }
+
+    @Test
+    fun saveLoan_autoCreatesAndReusesPersonNormalized_andUpdateLoanReassignsOnlyTargetLoan() = runBlocking {
+        val r1 = loanUseCase.saveLoan(
+            personNameInput = "  María   Castillo ",
+            amountLentInput = "100",
+            amountToReceiveInput = "110"
+        )
+        val r2 = loanUseCase.saveLoan(
+            personNameInput = "maría castillo",
+            amountLentInput = "200",
+            amountToReceiveInput = "220"
+        )
+        assertTrue(r1 is LoanResult.Success)
+        assertTrue(r2 is LoanResult.Success)
+
+        val persons = loanUseCase.getAllPersons().first()
+        assertEquals(1, persons.size)
+        assertEquals("María Castillo", persons.single().name)
+
+        val loans = loanUseCase.getAllLoans().first()
+        assertEquals(2, loans.size)
+        assertTrue(loans.all { it.personId == persons.single().id })
+
+        // Reassign only one loan to a new person -> first loan stays with María Castillo
+        val targetLoan = loans.first()
+        assertTrue(
+            loanUseCase.updateLoan(
+                loanId = targetLoan.id,
+                personNameInput = "Carlos Ruiz",
+                amountLentInput = targetLoan.amountLent.toString(),
+                amountToReceiveInput = targetLoan.amountToReceive.toString()
+            ) is LoanResult.Success
+        )
+        val updatedPersons = loanUseCase.getAllPersons().first()
+        assertEquals(2, updatedPersons.size)
+        val updatedLoans = loanUseCase.getAllLoans().first()
+        assertEquals("Carlos Ruiz", updatedLoans.single { it.id == targetLoan.id }.personName)
+        assertEquals("María Castillo", updatedLoans.single { it.id != targetLoan.id }.personName)
+    }
+
+    @Test
+    fun filterHistoryLoans_matchesCaseAndDiacriticInsensitivePersonNames() = runBlocking {
+        val maria = Loan(
+            id = 1L,
+            personName = "María Castillo",
+            amountLent = 100.0,
+            amountToReceive = 100.0,
+            payments = listOf(LoanPayment(id = 1L, loanId = 1L, amount = 100.0, paidAt = "2026-11-20 10:00", savingCategory = "Emergencias"))
+        )
+        val jose = Loan(
+            id = 2L,
+            personName = "José Álvarez",
+            amountLent = 200.0,
+            amountToReceive = 200.0,
+            payments = listOf(LoanPayment(id = 2L, loanId = 2L, amount = 200.0, paidAt = "2026-11-21 10:00", savingCategory = "Emergencias"))
+        )
+        val all = listOf(maria, jose)
+
+        assertEquals(listOf(1L), loanUseCase.filterHistoryLoans(all, "maria").map { it.id })
+        assertEquals(listOf(2L), loanUseCase.filterHistoryLoans(all, "ALVAREZ").map { it.id })
+        assertEquals(listOf(2L, 1L), loanUseCase.filterHistoryLoans(all, "   ").map { it.id })
+        assertTrue(loanUseCase.filterHistoryLoans(all, "Inexistente").isEmpty())
+    }
+
+    @Test
+    fun buildPersonSummaries_calculatesExactBigDecimalMetricsIncludingNoLoanPersons() = runBlocking {
+        assertTrue(loanUseCase.addPerson("Ana Sin Deudas") is LoanResult.Success)
+        assertTrue(loanUseCase.saveLoan("Luis", "0.1", "0.2") is LoanResult.Success)
+        assertTrue(loanUseCase.saveLoan("Luis", "0.2", "0.3") is LoanResult.Success)
+        assertTrue(loanUseCase.saveLoan("Carlos", "500", "550") is LoanResult.Success)
+
+        val luisLoans = loanRepo.loansFlow.value.filter { it.personName == "Luis" }
+        val settledLuisLoan = luisLoans.last()
+        assertTrue(
+            loanUseCase.recordLoanPayment(
+                loanId = settledLuisLoan.id,
+                amountInput = "0.2",
+                paidAtInput = "2026-11-26 10:00",
+                savingCategoryInput = "Emergencias"
+            ) is LoanResult.Success
+        )
+
+        val summaries = loanUseCase.buildPersonSummaries(
+            persons = loanUseCase.getAllPersons().first(),
+            loans = loanUseCase.getAllLoans().first()
+        )
+        assertEquals(3, summaries.size)
+        // Ordered by totalLent DESC, then name ASC
+        assertEquals("Carlos", summaries[0].person.name)
+        assertEquals(500.0, summaries[0].totalLent, 0.0001)
+        assertEquals(550.0, summaries[0].totalPending, 0.0001)
+        assertEquals(1, summaries[0].activeLoansCount)
+        assertEquals(0, summaries[0].completedLoansCount)
+
+        assertEquals("Luis", summaries[1].person.name)
+        assertEquals(0.3, summaries[1].totalLent, 0.0001)
+        assertEquals(0.5, summaries[1].totalToReceive, 0.0001)
+        assertEquals(0.2, summaries[1].totalPaid, 0.0001)
+        assertEquals(0.3, summaries[1].totalPending, 0.0001)
+        assertEquals(1, summaries[1].activeLoansCount)
+        assertEquals(1, summaries[1].completedLoansCount)
+        assertEquals(2, summaries[1].totalLoansCount)
+
+        assertEquals("Ana Sin Deudas", summaries[2].person.name)
+        assertEquals(0.0, summaries[2].totalLent, 0.0001)
+        assertEquals(0, summaries[2].totalLoansCount)
+    }
+
+    @Test
+    fun personCrud_addRenameRejectDuplicatesAndBlockDeleteWithLinkedLoans() = runBlocking {
+        assertTrue(loanUseCase.addPerson("   ") is LoanResult.Error)
+        assertTrue(loanUseCase.addPerson("Sofía") is LoanResult.Success)
+        assertTrue(loanUseCase.addPerson("  sofía ") is LoanResult.Error)
+
+        val sofia = loanUseCase.getAllPersons().first().single()
+        assertTrue(loanUseCase.addPerson("Pedro") is LoanResult.Success)
+        assertTrue(loanUseCase.updatePerson(sofia.id, "pedro") is LoanResult.Error)
+        assertTrue(loanUseCase.updatePerson(sofia.id, "Sofía Méndez") is LoanResult.Success)
+
+        val pedro = loanUseCase.getAllPersons().first().single { it.name == "Pedro" }
+        assertTrue(loanUseCase.saveLoan("Pedro", "100", "100") is LoanResult.Success)
+        // Pedro has a loan -> delete blocked
+        assertTrue(loanUseCase.deletePerson(pedro.id) is LoanResult.Error)
+
+        // Sofía has no loans -> delete allowed
+        assertTrue(loanUseCase.deletePerson(sofia.id) is LoanResult.Success)
+        assertEquals(listOf("Pedro"), loanUseCase.getAllPersons().first().map { it.name })
+    }
+
+    @Test
+    fun filterActiveLoans_matchesCaseAndDiacriticInsensitiveAndExcludesHistory() = runBlocking {
+        val maria = Loan(
+            id = 1L,
+            personName = "María Castillo",
+            amountLent = 100.0,
+            amountToReceive = 120.0
+        )
+        val jose = Loan(
+            id = 2L,
+            personName = "José Álvarez",
+            amountLent = 200.0,
+            amountToReceive = 250.0
+        )
+        val settledInHistory = Loan(
+            id = 3L,
+            personName = "María Settled",
+            amountLent = 300.0,
+            amountToReceive = 300.0,
+            payments = listOf(
+                LoanPayment(id = 1L, loanId = 3L, amount = 300.0, paidAt = "2026-11-20 10:00", savingCategory = "Emergencias")
+            )
+        )
+        val all = listOf(maria, jose, settledInHistory)
+
+        assertEquals(listOf(1L), loanUseCase.filterActiveLoans(all, "maria").map { it.id })
+        assertEquals(listOf(2L), loanUseCase.filterActiveLoans(all, "ALVAREZ").map { it.id })
+        assertEquals(listOf(1L, 2L), loanUseCase.filterActiveLoans(all, "   ").map { it.id })
+        assertEquals(listOf(1L, 2L), loanUseCase.filterActiveLoans(all).map { it.id })
+        assertTrue(loanUseCase.filterActiveLoans(all, "Inexistente").isEmpty())
     }
 }

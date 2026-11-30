@@ -150,7 +150,7 @@
       "restore_dialog_title": "Diese Sicherung wiederherstellen?",
       "restore_dialog_warning": "Diese Aktion ersetzt alle aktuellen lokalen Daten. Schiebe den Button zur Bestätigung.",
       "restore_dialog_date_label": "Sicherungsdatum",
-      "restore_dialog_summary": "%d Zeiträume · %d Einnahmen · %d Budgets · %d Ausgaben · %d Ersparnisse",
+      "restore_dialog_summary": "%d Zeiträume · %d Einnahmen · %d Budgets · %d Ausgaben · %d Ersparnisse · %d Kredite · %d Personen",
       "restore_dialog_cancel": "Abbrechen"
     },
     "languages": {
@@ -398,30 +398,46 @@
     },
     "tabs": {
       "pending": "Offene Schulden",
-      "history": "Verlauf"
+      "history": "Verlauf",
+      "persons": "Personen"
     },
     "summary": {
       "total_receivable": "Gesamtforderung",
       "paid": "Bezahlt",
       "total_lent": "Gesamt verliehen",
-      "total_paid": "Gesamt bezahlt"
+      "total_paid": "Gesamt bezahlt",
+      "total_pending": "Ausstehend"
     },
     "section": {
       "pending_title": "Offene Schulden",
       "history_title": "Kreditverlauf",
+      "persons_title": "Personen",
       "count_singular": "Kredit",
       "count_plural": "Kredite",
       "record_singular": "Eintrag",
-      "record_plural": "Einträge"
+      "record_plural": "Einträge",
+      "person_singular": "Person",
+      "person_plural": "Personen"
     },
     "empty": {
       "message": "Sie haben noch keine Kredite registriert",
       "pending_message": "Sie haben keine offenen Schulden",
-      "history_message": "Sie haben noch keine abgeschlossenen Kredite"
+      "pending_search_message": "Keine offenen Kredite für diese Suche gefunden",
+      "history_message": "Sie haben noch keine abgeschlossenen Kredite",
+      "history_search_message": "Keine Kredite für diese Suche gefunden",
+      "persons_message": "Sie haben noch keine Personen registriert"
+    },
+    "pending": {
+      "search_placeholder": "Namen eingeben"
+    },
+    "history": {
+      "search_placeholder": "Nach Personennamen suchen"
     },
     "actions": {
       "register_loan": "Kredit registrieren",
-      "register_payment": "Zahlung erfassen"
+      "register_payment": "Zahlung erfassen",
+      "register_person": "Person registrieren",
+      "search_by_person": "Suche nach Person"
     },
     "card": {
       "personal_loan": "Privatkredit",
@@ -456,6 +472,8 @@
       "title": "Kredit registrieren",
       "person_label": "Person",
       "person_placeholder": "z. B. Maria Weber",
+      "person_create_option": "\"%s\" erstellen",
+      "persons_empty_hint": "Namen eingeben, um eine neue Person zu registrieren",
       "amount_lent_label": "Geliehener Betrag",
       "amount_to_receive_label": "Zu erhaltender Betrag",
       "saving_source_label": "Quell-Sparkategorie (optional)",
@@ -530,6 +548,20 @@
       "remainder_due_date_label": "Datum für Restbetrag",
       "save_button": "Zahlung speichern"
     },
+    "persons": {
+      "no_loans": "Keine Kredite registriert",
+      "loans_summary": "%d %s • %d %s",
+      "active_singular": "offen",
+      "active_plural": "offen",
+      "rename_option": "Person umbenennen",
+      "delete_option": "Person löschen",
+      "add_dialog_title": "Person registrieren",
+      "edit_dialog_title": "Person umbenennen",
+      "name_label": "Name der Person",
+      "name_placeholder": "z. B. Maria Weber",
+      "save_button": "Person speichern",
+      "edit_save_button": "Änderungen speichern"
+    },
     "messages": {
       "saved": "Kredit erfolgreich registriert",
       "updated": "Kredit erfolgreich aktualisiert",
@@ -538,7 +570,10 @@
       "schedule_updated": "Zahlungsplan aktualisiert",
       "payment_saved": "Zahlung erfolgreich erfasst",
       "payment_updated": "Zahlung erfolgreich aktualisiert",
-      "payment_deleted": "Zahlung erfolgreich gelöscht"
+      "payment_deleted": "Zahlung erfolgreich gelöscht",
+      "person_saved": "Person erfolgreich registriert",
+      "person_updated": "Person erfolgreich aktualisiert",
+      "person_deleted": "Person erfolgreich gelöscht"
     }
   }
 }

@@ -70,16 +70,16 @@ private val BottomNavTabs = listOf(
         testTag = "tab_loans"
     ),
     BottomNavTabSpec(
-        tab = AppTab.SETTINGS,
-        labelKey = "navigation.tab_settings",
-        icon = Icons.Default.Settings,
-        testTag = "tab_settings"
-    ),
-    BottomNavTabSpec(
         tab = AppTab.PERIOD,
         labelKey = "navigation.tab_period",
         icon = Icons.Default.DateRange,
         testTag = "tab_period"
+    ),
+    BottomNavTabSpec(
+        tab = AppTab.SETTINGS,
+        labelKey = "navigation.tab_settings",
+        icon = Icons.Default.Settings,
+        testTag = "tab_settings"
     )
 )
 

@@ -150,7 +150,7 @@
       "restore_dialog_title": "Restaurar este backup?",
       "restore_dialog_warning": "Esta ação substituirá todos os seus dados locais atuais. Deslize o botão para confirmar.",
       "restore_dialog_date_label": "Data do backup",
-      "restore_dialog_summary": "%d períodos · %d rendas · %d orçamentos · %d despesas · %d economias",
+      "restore_dialog_summary": "%d períodos · %d rendas · %d orçamentos · %d despesas · %d economias · %d empréstimos · %d pessoas",
       "restore_dialog_cancel": "Cancelar"
     },
     "languages": {
@@ -398,30 +398,46 @@
     },
     "tabs": {
       "pending": "Dívidas pendentes",
-      "history": "Histórico"
+      "history": "Histórico",
+      "persons": "Pessoas"
     },
     "summary": {
       "total_receivable": "Total a receber",
       "paid": "Pago",
       "total_lent": "Total emprestado",
-      "total_paid": "Total pago"
+      "total_paid": "Total pago",
+      "total_pending": "A receber"
     },
     "section": {
       "pending_title": "Dívidas pendentes",
       "history_title": "Histórico de empréstimos",
+      "persons_title": "Pessoas",
       "count_singular": "empréstimo",
       "count_plural": "empréstimos",
       "record_singular": "registro",
-      "record_plural": "registros"
+      "record_plural": "registros",
+      "person_singular": "pessoa",
+      "person_plural": "pessoas"
     },
     "empty": {
       "message": "Você ainda não tem empréstimos registrados",
       "pending_message": "Você não tem dívidas pendentes",
-      "history_message": "Você ainda não tem empréstimos concluídos"
+      "pending_search_message": "Nenhum empréstimo pendente encontrado para essa busca",
+      "history_message": "Você ainda não tem empréstimos concluídos",
+      "history_search_message": "Nenhum empréstimo encontrado para essa busca",
+      "persons_message": "Você ainda não tem pessoas registradas"
+    },
+    "pending": {
+      "search_placeholder": "Inserir nome"
+    },
+    "history": {
+      "search_placeholder": "Buscar por nome da pessoa"
     },
     "actions": {
       "register_loan": "Registrar empréstimo",
-      "register_payment": "Registrar pagamento"
+      "register_payment": "Registrar pagamento",
+      "register_person": "Registrar pessoa",
+      "search_by_person": "Busca por pessoa"
     },
     "card": {
       "personal_loan": "Empréstimo pessoal",
@@ -456,6 +472,8 @@
       "title": "Registrar empréstimo",
       "person_label": "Pessoa",
       "person_placeholder": "Ex. Maria Silva",
+      "person_create_option": "Criar \"%s\"",
+      "persons_empty_hint": "Digite um nome para registrar uma nova pessoa",
       "amount_lent_label": "Valor emprestado",
       "amount_to_receive_label": "Valor a receber",
       "saving_source_label": "Categoria de economia de origem (opcional)",
@@ -530,6 +548,20 @@
       "remainder_due_date_label": "Data para o saldo restante",
       "save_button": "Salvar pagamento"
     },
+    "persons": {
+      "no_loans": "Sem empréstimos registrados",
+      "loans_summary": "%d %s • %d %s",
+      "active_singular": "pendente",
+      "active_plural": "pendentes",
+      "rename_option": "Renomear pessoa",
+      "delete_option": "Excluir pessoa",
+      "add_dialog_title": "Registrar pessoa",
+      "edit_dialog_title": "Renomear pessoa",
+      "name_label": "Nome da pessoa",
+      "name_placeholder": "Ex. Maria Silva",
+      "save_button": "Salvar pessoa",
+      "edit_save_button": "Salvar alterações"
+    },
     "messages": {
       "saved": "Empréstimo registrado com sucesso",
       "updated": "Empréstimo atualizado com sucesso",
@@ -538,7 +570,10 @@
       "schedule_updated": "Cronograma de pagamentos atualizado",
       "payment_saved": "Pagamento registrado com sucesso",
       "payment_updated": "Pagamento atualizado com sucesso",
-      "payment_deleted": "Pagamento excluído com sucesso"
+      "payment_deleted": "Pagamento excluído com sucesso",
+      "person_saved": "Pessoa registrada com sucesso",
+      "person_updated": "Pessoa atualizada com sucesso",
+      "person_deleted": "Pessoa excluída com sucesso"
     }
   }
 }

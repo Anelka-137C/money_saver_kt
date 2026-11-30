@@ -1275,7 +1275,8 @@ class LoanPaymentsAdversarialTest {
                 LoansDatabase.MIGRATION_1_2,
                 LoansDatabase.MIGRATION_2_3,
                 LoansDatabase.MIGRATION_3_4,
-                LoansDatabase.MIGRATION_4_5
+                LoansDatabase.MIGRATION_4_5,
+                LoansDatabase.MIGRATION_5_6
             )
             .allowMainThreadQueries()
             .build()
@@ -1393,7 +1394,8 @@ class LoanPaymentsAdversarialTest {
                 LoansDatabase.MIGRATION_1_2,
                 LoansDatabase.MIGRATION_2_3,
                 LoansDatabase.MIGRATION_3_4,
-                LoansDatabase.MIGRATION_4_5
+                LoansDatabase.MIGRATION_4_5,
+                LoansDatabase.MIGRATION_5_6
             )
             .allowMainThreadQueries()
             .build()

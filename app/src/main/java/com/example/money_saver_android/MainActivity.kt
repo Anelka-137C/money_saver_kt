@@ -160,7 +160,8 @@ class MainActivity : FragmentActivity() {
             savingsRepository = savingsRepository,
             languagePreferenceRepository = languageRepository,
             currencyPreferenceRepository = currencyPreferenceRepository,
-            backupPreferenceRepository = backupPreferenceRepository
+            backupPreferenceRepository = backupPreferenceRepository,
+            loanRepository = loanRepository
         )
     }
 
@@ -264,7 +265,8 @@ class MainActivity : FragmentActivity() {
                 LoansDatabase.MIGRATION_1_2,
                 LoansDatabase.MIGRATION_2_3,
                 LoansDatabase.MIGRATION_3_4,
-                LoansDatabase.MIGRATION_4_5
+                LoansDatabase.MIGRATION_4_5,
+                LoansDatabase.MIGRATION_5_6
             )
             .build()
     }

@@ -138,7 +138,7 @@ fun SettingsView(
     state.pendingRestoreSnapshot?.let { snapshot ->
         val summaryTemplate = i18nManager.tOrFallback(
             "settings.backup_section.restore_dialog_summary",
-            "%d períodos · %d ingresos · %d presupuestos · %d gastos · %d ahorros"
+            "%d períodos · %d ingresos · %d presupuestos · %d gastos · %d ahorros · %d préstamos · %d personas"
         )
         val summaryText = try {
             String.format(
@@ -147,7 +147,9 @@ fun SettingsView(
                 snapshot.incomes.size,
                 snapshot.budgets.size,
                 snapshot.expenses.size,
-                snapshot.savings.size
+                snapshot.savings.size,
+                snapshot.loans.size,
+                snapshot.loanPersons.size
             )
         } catch (_: Exception) {
             summaryTemplate
